@@ -35,15 +35,26 @@ export type StatementFigures = ReturnType<typeof computeMetrics> & {
   odsFetchedAt: string | null; // when the data API read the statement from ODS, if it said
   definitionsVersion?: string; // the statement parameters `custom` was computed with
   latestTransactionDate?: string | null; // YYYYMMDD of the newest transaction in the statement
+  figuresVersion?: number; // BUILT_IN_FIGURES_VERSION the built-in figures were computed under
 };
 
-/** The built-in figures scoring rules can use; keep in step with statementFiguresForScoring. */
+/**
+ * Raise when a built-in figure is computed differently, so saved figures are fetched again at the
+ * next refresh instead of waiting out the refresh interval. Until then scoring keeps using them.
+ * 2: monthsAtEbirr is months since the first e-birr transaction (no Telebirr), txCountRelevant
+ *    counts money out too, avgUniqueDepositSources counts kinds of deposit, and
+ *    teraOnlineServicesUsed was added (NIB Digital Lending Procedure 6.4.1 nos. 8, 10, 13, 14).
+ */
+export const BUILT_IN_FIGURES_VERSION = 2;
+
+/** The built-in figures scoring rules can use. */
 export const STATEMENT_FIGURE_FIELDS = [
   'monthsAtEbirr',
   'txCountRelevant',
   'billPaymentsCount',
   'avgMonthlyDeposit',
   'avgUniqueDepositSources',
+  'teraOnlineServicesUsed',
   'avgMonthlyAirtimeCount',
   'avgMonthlyAirtimeValue',
   'withdrawalToDepositRatio',
@@ -96,19 +107,17 @@ export function figuresForAccount(
 /**
  * The figures under the field names scoring rules use. `includeCustom` adds the defined statement
  * parameters; leave it off when their definitions changed after the figures were computed.
+ * A figure that older saved figures do not have is left out, not given as undefined, so a rule on
+ * it waits for the next fetch ("still checking") instead of scoring 0.
  */
 export function statementFiguresForScoring(figures: StatementFigures, includeCustom = true): Record<string, any> {
+  const builtIn: Record<string, unknown> = {};
+  for (const field of STATEMENT_FIGURE_FIELDS) {
+    if (figures[field] !== undefined) builtIn[field] = figures[field];
+  }
   return {
     ...(includeCustom ? figures.custom ?? {} : {}),
-    monthsAtEbirr: figures.monthsAtEbirr,
-    txCountRelevant: figures.txCountRelevant,
-    billPaymentsCount: figures.billPaymentsCount,
-    avgMonthlyDeposit: figures.avgMonthlyDeposit,
-    avgUniqueDepositSources: figures.avgUniqueDepositSources,
-    avgMonthlyAirtimeCount: figures.avgMonthlyAirtimeCount,
-    avgMonthlyAirtimeValue: figures.avgMonthlyAirtimeValue,
-    withdrawalToDepositRatio: figures.withdrawalToDepositRatio,
-    avgBalance: figures.avgBalance,
+    ...builtIn,
     accountMetricsRaw: figures.derived ?? {},
   };
 }
@@ -133,9 +142,9 @@ export async function statementScoringData(
 }
 
 /**
- * Whether stored figures can stay as they are: computed within the refresh interval, with the
- * statement parameters and the number of months the Scoring Engine has now. Otherwise the next
- * refresh fetches the statement again.
+ * Whether stored figures can stay as they are: computed within the refresh interval, the way the
+ * built-in figures are computed now, with the statement parameters and the number of months the
+ * Scoring Engine has now. Otherwise the next refresh fetches the statement again.
  */
 export function figuresAreCurrent(
   figures: StatementFigures | null,
@@ -146,6 +155,7 @@ export function figuresAreCurrent(
   return Boolean(
     figures &&
       now - Date.parse(figures.computedAt) < settings.statementRefreshDays * DAY_MS &&
+      (figures.figuresVersion ?? 1) === BUILT_IN_FIGURES_VERSION &&
       figures.definitionsVersion === version &&
       figures.derived?.monthsConsidered?.length === settings.statementMonths
   );
@@ -294,6 +304,7 @@ async function fetchAndStore(
     computedAt: new Date().toISOString(),
     odsFetchedAt: upstream.odsFetchedAt,
     definitionsVersion: version,
+    figuresVersion: BUILT_IN_FIGURES_VERSION,
     latestTransactionDate: newestTransactionDay(lines),
     ...computeMetrics(lines, asOf, parseAmount(info.OpeningBalance), definitions, settings.statementMonths),
   };

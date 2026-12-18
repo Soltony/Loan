@@ -19,8 +19,11 @@ export type StatementLine = {
 /** Default number of complete calendar months the figures cover; the Scoring Engine can change it. */
 export const FIGURE_MONTHS = 6;
 
-/** Mobile-wallet activity: Telebirr and e-birr (run by Kaafi). "ebirr" is also inside "telebirr". */
-const WALLET = /e-?birr|tele[\s-]?birr|kaafi/i;
+/**
+ * e-birr (run by Kaafi): "Ebirr AT Credit", "Ebirr AT Debit", "Kaafi Transfer to Wallet Dr". Not
+ * Telebirr: "ebirr" is also inside "telebirr", hence the word boundary.
+ */
+const EBIRR = /\be-?birr|kaafi/i;
 /** Airtime purchases (money out only): "Ethio telecom Airtime Dr", transfers noted "topup". */
 const AIRTIME = /airtime|\btop ?up\b/i;
 /** Bill payments (money out only): "ET telecom bill debit", "Derash Water Bill", narratives such as "bills". */
@@ -34,6 +37,67 @@ const INTEREST = /credit profit/i;
 // Withdrawal", "Tax Amount Due" ...); refunds say so in the narrative ("IPS PAYABLE REFUND").
 const REVERSAL_DESCRIPTION = /refund|withdrawal|outward|repayment|tax amount due|commission paid|close loop|closure debit/i;
 const REFUND_NARRATIVE = /refund|revers/i;
+
+// Money out that the procedure's transaction count leaves out (6.4.1 no. 10): cash out ("Cash
+// Withdrawal(Local Ccy)", "ATM Cash Withdrawal", "ATM Cardless Withdrawal"), and what the bank
+// books itself rather than the customer doing anything (tax, commission, card charges, loan
+// repayments and corrections).
+const CASH_OUT = /cash withdrawal|atm cash|cardless withdrawal|cash out/i;
+const BANK_BOOKED_DEBIT = /tax amount due|commission paid|charges|loan repay|loan adv repay|loan payoff|loan principal|loan disbursement|correction of credit profit|sweep transfer/i;
+
+/**
+ * The kind of deposit a credit is (6.4: "sources for deposit events: cash in, send money, Bank to
+ * MM, Salary payment, IMT ..."). Descriptions seen in January 2026: "Deposit Cash (Local Currency)",
+ * "Transfer", "Internet Credit -", "Telebirr Credit", "Ebirr AT Credit", "P2P INWARD PAYMENT",
+ * "IPS INWARD", "Inward Swift Payment", "QR Payment Incoming", "Miscellaneous Credit" (salaries
+ * arrive as Miscellaneous Credit or Transfer, narrated "salary"). An unknown description counts
+ * as a kind of its own.
+ */
+const DEPOSIT_KINDS: [kind: string, test: RegExp, on: 'narrative' | 'description'][] = [
+  ['salary', /salary|payroll/i, 'narrative'],
+  ['cash in', /deposit cash|cash deposit/i, 'description'],
+  ['Telebirr', /tele[\s-]?birr/i, 'description'],
+  ['e-birr', EBIRR, 'description'],
+  ['other bank', /p2p inward|ips inward|rtgs|ats mt103/i, 'description'],
+  ['international transfer', /swift|\bimt\b|remit|western union|money ?gram/i, 'description'],
+  ['merchant / QR', /qr payment|amber pay|star pay|merchant/i, 'description'],
+  ['transfer within NIB', /^transfer$|internet credit/i, 'description'],
+];
+
+function depositKind(line: StatementLine): string {
+  for (const [kind, test, on] of DEPOSIT_KINDS) {
+    if (test.test((on === 'narrative' ? line.narrative : line.description) ?? '')) return kind;
+  }
+  return String(line.description || 'unknown').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 100);
+}
+
+/**
+ * NIB Tera Online services, as statement money-out lines show them (6.4.1 no. 14). A proxy: the
+ * statement cannot say which channel a payment came through, so a service counts when the account
+ * paid out through it. Cash, card (ATM/POS) and branch transactions are not Tera Online services.
+ */
+export const TERA_ONLINE_SERVICES: [service: string, test: RegExp][] = [
+  ['Transfer within NIB', /internet debit/i],
+  ['Transfer to another bank', /p2p outward|ips outward/i],
+  ['Telebirr', /tele[\s-]?birr/i],
+  ['e-birr', EBIRR],
+  ['Airtime', AIRTIME],
+  ['Bill payment', /bill debit|water bill|derash|electric|dstv|gotv/i],
+  ['QR / merchant payment', /qr payment|amber pay|star pay|awach/i],
+  ['Flight ticket', /air ?line|flight/i],
+  ['ECX payment', /\becx\b/i],
+];
+
+function teraOnlineService(line: StatementLine): string | null {
+  const text = `${line.description ?? ''} ${line.narrative ?? ''}`;
+  if (CASH_OUT.test(line.description ?? '') || BANK_BOOKED_DEBIT.test(line.description ?? '')) return null;
+  for (const [service, test] of TERA_ONLINE_SERVICES) {
+    if (service === 'Bill payment' ? test.test(line.description ?? '') || BILL_NARRATIVE.test(line.narrative ?? '') : test.test(text)) {
+      return service;
+    }
+  }
+  return null;
+}
 
 type Exclusion = 'loanDisbursements' | 'interest' | 'reversals';
 
@@ -145,6 +209,20 @@ function monthKey(day: number) {
   return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+/** A day number as YYYYMMDD. */
+function dayKey(day: number) {
+  return `${monthKey(day)}${String(new Date(day * DAY_MS).getUTCDate()).padStart(2, '0')}`;
+}
+
+/** Whole months from day number `from` to `to`; a month counts once its day of the month is reached. */
+function wholeMonthsBetween(from: number, to: number): number {
+  const a = new Date(from * DAY_MS);
+  const b = new Date(to * DAY_MS);
+  const months =
+    (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + (b.getUTCMonth() - a.getUTCMonth()) - (b.getUTCDate() < a.getUTCDate() ? 1 : 0);
+  return Math.max(0, months);
+}
+
 /** The `count` complete calendar months before the month of `periodEnd` (YYYYMMDD; today if invalid), oldest first. */
 function monthsBefore(periodEnd: string, count: number) {
   const now = new Date();
@@ -164,11 +242,6 @@ function creditExclusion(description: string, narrative: string): Exclusion | nu
   if (INTEREST.test(description)) return 'interest';
   if (REVERSAL_DESCRIPTION.test(description) || REFUND_NARRATIVE.test(narrative)) return 'reversals';
   return null;
-}
-
-/** Who the money came from, as far as the statement says: the narrative, else the transaction type. */
-function depositSource(line: StatementLine) {
-  return String(line.narrative || line.description || 'unknown').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 
 function mean(values: number[]) {
@@ -262,18 +335,25 @@ export function computeMetrics(
   const firstDay = months[0].firstDay;
   const lastDay = months[months.length - 1].lastDay;
   const buckets = new Map(
-    months.map((m) => [m.key, { deposits: 0, sources: new Set<string>(), airtimeCount: 0, airtimeValue: 0, wallet: false }])
+    months.map((m) => [m.key, { deposits: 0, sources: new Set<string>(), airtimeCount: 0, airtimeValue: 0 }])
   );
   const defs = prepare(definitions);
   const customTotals = defs.map(() => ({ count: 0, amount: 0, months: new Set<string>() }));
 
   const dated = datedLines(lines);
 
+  // Time at e-birr: from the first e-birr transaction the statement shows, at any date up to the
+  // fetch, to the fetch date. The wallet's opening date is only in Kaafi's system.
+  const asOfDay = statementDay(periodEnd) ?? lastDay;
+  const firstEbirrDay =
+    dated.find(({ line, day }) => day <= asOfDay && EBIRR.test(`${line.description ?? ''} ${line.narrative ?? ''}`))?.day ?? null;
+
   let txCountRelevant = 0;
   let billPaymentsCount = 0;
   let moneyIn = 0;
   let moneyOut = 0;
   const excluded: Record<Exclusion, number> = { loanDisbursements: 0, interest: 0, reversals: 0 };
+  const servicesUsed = new Set<string>();
 
   for (const { line, day } of dated) {
     if (day < firstDay || day > lastDay) continue;
@@ -282,8 +362,6 @@ export function computeMetrics(
     const narrative = line.narrative ?? '';
     const credit = line.credit ?? 0;
     const debit = line.debit ?? 0;
-
-    if (WALLET.test(`${description} ${narrative}`)) bucket.wallet = true;
 
     // Defined parameters see every line as-is: no loan/interest/reversal exclusions.
     defs.forEach((def, i) => {
@@ -303,11 +381,14 @@ export function computeMetrics(
       bucket.deposits += credit;
       moneyIn += credit;
       if (credit >= 50) txCountRelevant++;
-      bucket.sources.add(depositSource(line));
+      bucket.sources.add(depositKind(line));
     }
 
     if (debit > 0) {
       moneyOut += debit;
+      if (!CASH_OUT.test(description) && !BANK_BOOKED_DEBIT.test(description)) txCountRelevant++;
+      const service = teraOnlineService(line);
+      if (service) servicesUsed.add(service);
       if (AIRTIME.test(`${description} ${narrative}`)) {
         bucket.airtimeCount++;
         bucket.airtimeValue += debit;
@@ -333,16 +414,25 @@ export function computeMetrics(
   });
 
   return {
-    /** Months (of FIGURE_MONTHS) with any Telebirr or e-birr transaction. */
-    monthsAtEbirr: perMonth.filter((b) => b.wallet).length,
-    /** Income credits of 50 or more, in total over the months (not per month). */
+    /**
+     * Whole months since the first e-birr transaction in the statement (Telebirr does not count);
+     * 0 when there is none. It cannot exceed the statement's length (6 months by default).
+     */
+    monthsAtEbirr: firstEbirrDay === null ? 0 : wholeMonthsBetween(firstEbirrDay, asOfDay),
+    /**
+     * Transactions over the months (not per month), as 6.4.1 no. 10 counts them: everything except
+     * cash out and money in below 50. Money in counts only as income (no loans, interest or
+     * reversals); money out leaves out cash withdrawals and what the bank books (tax, charges ...).
+     */
     txCountRelevant,
     /** Bill payments (money out), in total over the months. */
     billPaymentsCount,
     /** Monthly income without the best and worst month. Loans, interest and reversals are not income. */
     avgMonthlyDeposit: middleMean(monthlyDepositTotals),
-    /** Different payers per month (by narrative). */
+    /** Kinds of deposit per month on average: cash in, salary, Telebirr, other bank ... (see DEPOSIT_KINDS). */
     avgUniqueDepositSources: mean(perMonth.map((b) => b.sources.size)),
+    /** Tera Online services the account paid out through over the months (see TERA_ONLINE_SERVICES). */
+    teraOnlineServicesUsed: servicesUsed.size,
     avgMonthlyAirtimeCount: mean(perMonth.map((b) => b.airtimeCount)),
     avgMonthlyAirtimeValue: mean(perMonth.map((b) => b.airtimeValue)),
     /** All money out (less reversals) divided by income. */
@@ -356,6 +446,9 @@ export function computeMetrics(
       monthlyDepositTotals,
       monthlyAirtimeCounts: perMonth.map((b) => b.airtimeCount),
       monthlyAirtimeValues: perMonth.map((b) => b.airtimeValue),
+      monthlyDepositKinds: perMonth.map((b) => [...b.sources].sort()),
+      teraOnlineServices: [...servicesUsed].sort(),
+      firstEbirrDate: firstEbirrDay === null ? null : dayKey(firstEbirrDay),
       excludedFromDeposits: excluded,
     },
   };

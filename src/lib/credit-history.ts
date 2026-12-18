@@ -79,3 +79,44 @@ export function repaymentHistory(loans: LoanHistoryRow[]) {
     loansEarlyTop5: count(recent, 'EARLY'),
   };
 }
+
+export type LastLoanRepayment = 'NO_ARREARS' | 'NEW_CUSTOMER' | 'WITH_ARREARS';
+
+type LastLoanRow = LoanHistoryRow & {
+  dueDate: Date;
+  installments?: (InstallmentLike & { paidAt?: Date | null })[] | null;
+};
+
+/**
+ * How the borrower's last loan was repaid, as the NIB Digital Lending Procedure scores it (6.4.1
+ * no. 19: no arrears / new customer / with arrears). Reversed loans are left out.
+ * - WITH_ARREARS: an unpaid loan is overdue on `today`, or the latest repaid loan was repaid after
+ *   its due date, or one of its installments was paid after its due date or rolled into the next
+ *   one (MERGED: it fell due unpaid).
+ * - NEW_CUSTOMER: no repaid loan yet, and nothing overdue (a first loan still running counts here).
+ * - NO_ARREARS: otherwise.
+ * A loan is repaid when its status says Paid. Many paid loans have no repaymentBehavior recorded
+ * (3,882 of 3,958 paid loans in the local data): for those the latest installment payment against
+ * the loan's due date decides.
+ */
+export function lastLoanRepayment(loans: LastLoanRow[], today: Date): LastLoanRepayment {
+  const kept = loans.filter((l) => l.repaymentStatus !== 'REVERSED' && l.repaymentBehavior !== 'REVERSED');
+  const repaidBehaviors = ['EARLY', 'ON_TIME', 'LATE'];
+  const isRepaid = (l: LastLoanRow) =>
+    String(l.repaymentStatus ?? '').toUpperCase() === 'PAID' || repaidBehaviors.includes(String(l.repaymentBehavior));
+  if (kept.some((l) => !isRepaid(l) && isLoanOverdue(l, today))) return 'WITH_ARREARS';
+  const last = kept.filter(isRepaid).sort((a, b) => b.disbursedDate.getTime() - a.disbursedDate.getTime())[0];
+  if (!last) return 'NEW_CUSTOMER';
+  let behavior = repaidBehaviors.includes(String(last.repaymentBehavior)) ? last.repaymentBehavior : null;
+  if (!behavior) {
+    const paidAts = (last.installments ?? []).map((i) => i.paidAt).filter((d): d is Date => d instanceof Date);
+    if (paidAts.length) behavior = repaymentBehaviorFor(new Date(Math.max(...paidAts.map(Number))), last.dueDate);
+  }
+  if (behavior === 'LATE') return 'WITH_ARREARS';
+  const installmentInArrears = (last.installments ?? []).some(
+    (i) =>
+      String(i.status ?? '').toUpperCase() === 'MERGED' ||
+      (i.paidAt != null && startOfDay(i.paidAt).getTime() > startOfDay(i.dueDate).getTime())
+  );
+  return installmentInArrears ? 'WITH_ARREARS' : 'NO_ARREARS';
+}

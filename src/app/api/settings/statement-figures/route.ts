@@ -8,6 +8,8 @@ import { statementFiguresEnabled, type StatementRefreshResult } from '@/lib/stat
 import { borrowerDataInProgress, syncBorrowerData, within } from '@/lib/borrower-data-sync';
 import { checkLoanEligibility } from '@/actions/eligibility';
 import { lookupStatementFigures, type FiguresLookupResponse, type ProductLimit } from '@/lib/statement-figures-lookup';
+import { borrowerScoring } from '@/lib/score-breakdown';
+import type { BorrowerScoring } from '@/lib/score-points';
 import type { User } from '@/lib/types';
 
 /**
@@ -16,7 +18,8 @@ import type { User } from '@/lib/types';
  *
  * GET: the statement figures saved for an account (or every account of a phone), as scoring sees
  * them, and for each phone looked up the limit every active product gives it - worked out by the
- * same eligibility check the mini-app runs. Reads only; never fetches.
+ * same eligibility check the mini-app runs - and the points each scoring field gives it, with the
+ * customer-info and loan-history values scoring reads. Reads only; never fetches.
  *
  * POST: fetches the statement of the phone's active account from the bank's database (through the
  * data API) and saves the figures - after the customer info, when that is missing or due. It is the
@@ -66,7 +69,14 @@ export async function GET(req: NextRequest) {
     const [{ results, borrowers }, providers] = await Promise.all([lookupStatementFigures(q), visibleProviders(user)]);
     const withLimits: FiguresLookupResponse['borrowers'] = [];
     for (const borrower of borrowers) {
-      withLimits.push({ ...borrower, limits: borrower.isBorrower ? await limitsFor(borrower.phone, providers) : null });
+      if (!borrower.isBorrower) {
+        withLimits.push({ ...borrower, limits: null, scoring: null });
+        continue;
+      }
+      const limits = await limitsFor(borrower.phone, providers);
+      const scoring = await borrowerScoring(borrower.phone, providers);
+      warnIfScoresDiffer(borrower.phone, limits, scoring);
+      withLimits.push({ ...borrower, limits, scoring });
     }
     const body: FiguresLookupResponse = {
       query: q,
@@ -97,6 +107,26 @@ function visibleProviders(user: User) {
       },
     },
   });
+}
+
+/**
+ * The points shown per field are worked out apart from the eligibility check (score-breakdown.ts).
+ * Where the check got as far as a score, the two must agree; a difference means they drifted apart.
+ */
+function warnIfScoresDiffer(phone: string, limits: ProductLimit[], scoring: BorrowerScoring) {
+  for (const p of scoring.providers) {
+    for (const l of limits) {
+      if (l.providerId !== p.providerId || l.isSalaryAdvance || l.score <= 0 || p.notScoredBecause) continue;
+      if (l.score !== p.total) {
+        console.warn('[statement-figures] score breakdown differs from the eligibility check', {
+          phone,
+          product: l.productName,
+          eligibility: l.score,
+          breakdown: p.total,
+        });
+      }
+    }
+  }
 }
 
 /** Each product's answer for this phone, from the eligibility check the mini-app runs. */

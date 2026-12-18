@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import {
+  BUILT_IN_FIGURES_VERSION,
   figuresAreCurrent,
   figuresForAccount,
   statementFiguresEnabled,
@@ -31,6 +32,14 @@ describe('statementFiguresForScoring', () => {
     );
     expect(out).toMatchObject({ monthsAtEbirr: 4, avgMonthlyDeposit: 100, withdrawalToDepositRatio: null, accountMetricsRaw: { monthsConsidered: [] } });
   });
+
+  it('leaves out a figure older saved figures do not have, so rules on it wait for the next fetch', () => {
+    const out = statementFiguresForScoring(figures('7000101737506', '2026-09-21T08:00:00.000Z'));
+    expect(out).not.toHaveProperty('teraOnlineServicesUsed');
+    expect(
+      statementFiguresForScoring(figures('7000101737506', '2026-09-21T08:00:00.000Z', { teraOnlineServicesUsed: 0 })).teraOnlineServicesUsed
+    ).toBe(0);
+  });
 });
 
 describe('statementFiguresForScoring and custom values', () => {
@@ -48,7 +57,19 @@ describe('figuresAreCurrent', () => {
   const settings = { statementRefreshDays: 7, statementMonths: 6 };
   const six = ['202605', '202606', '202607', '202608', '202609', '202610'];
   const saved = (computedAt: string) =>
-    ({ ...figures('7000101737506', computedAt), definitionsVersion: 'v1', derived: { monthsConsidered: six } }) as StatementFigures;
+    ({
+      ...figures('7000101737506', computedAt),
+      definitionsVersion: 'v1',
+      figuresVersion: BUILT_IN_FIGURES_VERSION,
+      derived: { monthsConsidered: six },
+    }) as StatementFigures;
+
+  it('asks for a new fetch when the built-in figures were computed the old way', () => {
+    const beforeVersions = saved('2026-11-05T12:00:00.000Z');
+    delete beforeVersions.figuresVersion;
+    expect(figuresAreCurrent(beforeVersions, settings, 'v1', NOW)).toBe(false);
+    expect(figuresAreCurrent({ ...saved('2026-11-05T12:00:00.000Z'), figuresVersion: 1 }, settings, 'v1', NOW)).toBe(false);
+  });
 
   it('keeps figures saved within the refresh interval with the same statement settings', () => {
     expect(figuresAreCurrent(saved('2026-11-01T12:00:00.000Z'), settings, 'v1', NOW)).toBe(true);

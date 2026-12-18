@@ -1,9 +1,10 @@
 import prisma from './prisma';
 import { parseStoredPayload } from './customer-data-api';
-import { figuresAreCurrent, figuresForAccount, type StatementFigures } from './statement-figures';
+import { BUILT_IN_FIGURES_VERSION, figuresAreCurrent, figuresForAccount, type StatementFigures } from './statement-figures';
 import { definitionsVersion, loadStatementParameters } from './statement-parameters';
 import { loadDataFetchSettings } from './data-fetch-settings';
 import type { StatementParameterDefinition } from './statement-utils';
+import type { BorrowerScoring } from './score-points';
 
 /**
  * @fileOverview The statement figures saved for an account, and the phones they score, for the
@@ -17,12 +18,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const BUILT_IN_FIGURES = [
   { field: 'avgMonthlyDeposit', label: 'Average monthly income', kind: 'money',
     about: 'Money in per month, averaged without the best and the worst month. Loans, interest and reversals are not income.' },
-  { field: 'txCountRelevant', label: 'Incoming payments of 50 or more', kind: 'count',
-    about: 'Number of incoming payments of at least 50, over all the months.' },
-  { field: 'avgUniqueDepositSources', label: 'Payers per month', kind: 'decimal',
-    about: 'Different payers (by narrative) paying in, per month on average.' },
-  { field: 'monthsAtEbirr', label: 'Months using Telebirr / e-birr', kind: 'count',
-    about: 'Months with at least one Telebirr or e-birr transaction.' },
+  { field: 'txCountRelevant', label: 'Transactions (no cash out, no money in below 50)', kind: 'count',
+    about: 'Transactions over all the months, except cash withdrawals, money in below 50, and what the bank books itself (tax, charges, loan repayments).' },
+  { field: 'avgUniqueDepositSources', label: 'Kinds of deposit per month', kind: 'decimal',
+    about: 'Kinds of money in per month on average: cash in, salary, transfer within NIB, other bank, Telebirr, e-birr, international transfer, merchant/QR.' },
+  { field: 'teraOnlineServicesUsed', label: 'Tera Online services used', kind: 'count',
+    about: 'Services the account paid out through over the months: transfers, Telebirr, e-birr, airtime, bills, QR/merchant, flights, ECX. Read from the statement, so it is an estimate.' },
+  { field: 'monthsAtEbirr', label: 'Months since first e-birr transaction', kind: 'count',
+    about: 'Whole months since the first e-birr transaction in the statement (Telebirr does not count). It cannot exceed the length of the statement.' },
   { field: 'billPaymentsCount', label: 'Bill payments', kind: 'count',
     about: 'Bills paid from the account, over all the months.' },
   { field: 'avgMonthlyAirtimeCount', label: 'Airtime purchases per month', kind: 'decimal',
@@ -62,6 +65,9 @@ export type BorrowerFiguresView = {
   isBorrower: boolean;
   /** Figures are saved for the active account. */
   figuresSaved: boolean;
+  /** The saved figures were worked out before the built-in figures last changed (BUILT_IN_FIGURES_VERSION):
+   *  rules on a figure they lack answer "still checking" until the statement is fetched again. */
+  figuresOutdated: boolean;
   /** Fetching would get new figures: none are saved, or they are past the refresh interval, or
    *  were worked out with statement parameters or a number of months that changed since. */
   refetch: boolean;
@@ -85,8 +91,8 @@ export type ProductLimit = {
 export type FiguresLookupResponse = {
   query: string;
   results: FiguresLookupResult[];
-  /** `limits` is null for a phone that has not opened the mini-app. */
-  borrowers: Array<BorrowerFiguresView & { limits: ProductLimit[] | null }>;
+  /** `limits` and `scoring` are null for a phone that has not opened the mini-app. */
+  borrowers: Array<BorrowerFiguresView & { limits: ProductLimit[] | null; scoring: BorrowerScoring | null }>;
   /** Whether statements can be fetched at all (statementFiguresEnabled). */
   canFetch: boolean;
   withoutBalances: boolean;
@@ -255,6 +261,7 @@ export async function lookupStatementFigures(
         activeAccount,
         isBorrower: registered.has(phone),
         figuresSaved: figures !== null,
+        figuresOutdated: figures !== null && (figures.figuresVersion ?? 1) !== BUILT_IN_FIGURES_VERSION,
         refetch: !figuresAreCurrent(figures, settings, version, now),
       });
     }

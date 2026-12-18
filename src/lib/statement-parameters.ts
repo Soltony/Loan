@@ -24,11 +24,12 @@ import {
 export const DIRECTIONS = ['IN', 'OUT', 'BOTH'] as const;
 export const MEASURES = ['COUNT_PER_MONTH', 'AMOUNT_PER_MONTH', 'MONTHS_WITH_ANY', 'SHARE_OF_INCOME'] as const;
 
-/** Field names scoring already uses: built-in statement figures and loan history. */
+/** Field names scoring already uses: built-in statement figures, loan history and customer fields worked out from customer info. */
 const RESERVED_FIELDS = [
-  'monthsAtEbirr', 'txCountRelevant', 'billPaymentsCount', 'avgMonthlyDeposit', 'avgUniqueDepositSources',
+  'monthsAtEbirr', 'txCountRelevant', 'billPaymentsCount', 'avgMonthlyDeposit', 'avgUniqueDepositSources', 'teraOnlineServicesUsed',
   'avgMonthlyAirtimeCount', 'avgMonthlyAirtimeValue', 'withdrawalToDepositRatio', 'avgBalance', 'accountMetricsRaw',
   'totalLoansCount', 'loansOnTime', 'loansLate', 'loansEarly', 'loansOnTimeTop5', 'loansLateTop5', 'loansEarlyTop5', 'id',
+  'lastLoanRepayment', 'age', 'monthsSinceAccountOpening', 'employment',
 ];
 
 const MAX_WORDS = 20;

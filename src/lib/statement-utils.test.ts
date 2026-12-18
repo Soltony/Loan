@@ -110,17 +110,25 @@ describe('computeMetrics', () => {
     expect(m.withdrawalToDepositRatio).toBeCloseTo((800 - 500) / 1000);
   });
 
-  it('counts wallet months from the description and narrative, never the reference', () => {
+  it('counts months since the first e-birr transaction; Telebirr and references do not count', () => {
     const m = computeMetrics(
       [
         L('10 JUL 25', { debit: 100, description: 'Telebirr Debit' }),
         L('10 AUG 25', { debit: 100, description: 'Transfer', narrative: 'to tele birr' }),
+        L('10 AUG 25', { debit: 100, description: 'Transfer', reference: 'FTEBIRR123' }),
         L('10 SEP 25', { debit: 100, description: 'Kaafi Transfer to Wallet Dr' }),
-        L('10 OCT 25', { debit: 100, description: 'Transfer', reference: 'FTEBIRR123' }),
+        L('12 OCT 25', { credit: 100, description: 'Ebirr AT Credit' }),
       ],
-      END
+      END // fetched 10 Jan 2026: 10 Sep 2025 is 4 whole months back
     );
-    expect(m.monthsAtEbirr).toBe(3);
+    expect(m.derived.firstEbirrDate).toBe('20250910');
+    expect(m.monthsAtEbirr).toBe(4);
+  });
+
+  it('reads e-birr history before the figure months, and gives 0 without any e-birr', () => {
+    const lines = [L('11 JAN 25', { credit: 100, description: 'Ebirr AT Credit' }), L('10 OCT 25', { debit: 100, description: 'Ebirr AT Debit' })];
+    expect(computeMetrics(lines, END).monthsAtEbirr).toBe(11); // 11 Jan 2025 to 10 Jan 2026
+    expect(computeMetrics([L('10 JUL 25', { debit: 100, description: 'Telebirr Debit' })], END).monthsAtEbirr).toBe(0);
   });
 
   it('counts airtime from money out only, and Telebirr is not airtime', () => {
@@ -150,16 +158,71 @@ describe('computeMetrics', () => {
     expect(m.billPaymentsCount).toBe(2);
   });
 
-  it('counts different payers by narrative, not by transaction reference', () => {
+  it('counts kinds of deposit per month (cash in, salary, Telebirr ...), not payers', () => {
     const m = computeMetrics(
       [
-        L('10 JUL 25', { credit: 100, description: 'Transfer', narrative: 'Abebe', reference: 'FT1' }),
-        L('11 JUL 25', { credit: 100, description: 'Transfer', narrative: 'abebe ', reference: 'FT2' }),
-        L('12 JUL 25', { credit: 100, description: 'Transfer', narrative: 'Kebede', reference: 'FT3' }),
+        // July: three payers by transfer within NIB, one cash deposit, one Telebirr = 3 kinds
+        L('10 JUL 25', { credit: 100, description: 'Transfer', narrative: 'Abebe' }),
+        L('11 JUL 25', { credit: 100, description: 'Internet Credit -', narrative: 'Kebede' }),
+        L('12 JUL 25', { credit: 100, description: 'Transfer', narrative: 'Almaz' }),
+        L('13 JUL 25', { credit: 100, description: 'Deposit Cash (Local Currency)', narrative: 'SELF' }),
+        L('14 JUL 25', { credit: 100, description: 'Telebirr Credit', narrative: '251911000000' }),
+        // August: salary (narrated) and an IPS transfer from another bank = 2 kinds
+        L('10 AUG 25', { credit: 9000, description: 'Miscellaneous Credit', narrative: 'AUG SALARY' }),
+        L('11 AUG 25', { credit: 100, description: 'IPS INWARD' }),
+        // Not deposits: loan, interest, reversal
+        L('12 AUG 25', { credit: 5000, description: 'AA Loan Disbursement' }),
+        L('13 AUG 25', { credit: 20, description: 'Credit Profit' }),
       ],
       END
     );
-    expect(m.avgUniqueDepositSources).toBeCloseTo(2 / 6);
+    expect(m.derived.monthlyDepositKinds.slice(0, 2)).toEqual([
+      ['Telebirr', 'cash in', 'transfer within NIB'],
+      ['other bank', 'salary'],
+    ]);
+    expect(m.avgUniqueDepositSources).toBeCloseTo(5 / 6);
+  });
+
+  it('counts transactions in and out, without cash out, money in below 50, or what the bank books', () => {
+    const m = computeMetrics(
+      [
+        L('10 JUL 25', { credit: 500, description: 'Transfer' }), // counts
+        L('11 JUL 25', { credit: 49, description: 'Telebirr Credit' }), // money in below 50
+        L('12 JUL 25', { debit: 200, description: 'P2P outward payment' }), // counts
+        L('13 JUL 25', { debit: 30, description: 'Ethio telecom Airtime Dr' }), // counts (no minimum for money out)
+        L('14 JUL 25', { debit: 1000, description: 'Cash Withdrawal(Local Ccy)' }), // cash out
+        L('15 JUL 25', { debit: 500, description: 'ATM Cash Withdrawal' }), // cash out
+        L('16 JUL 25', { debit: 5, description: 'Tax Amount Due' }), // booked by the bank
+        L('17 JUL 25', { debit: 10, description: 'Debit Card Charges' }), // booked by the bank
+        L('18 JUL 25', { debit: 900, description: 'AA Loan Repayment' }), // booked by the bank
+      ],
+      END
+    );
+    expect(m.txCountRelevant).toBe(3);
+  });
+
+  it('counts the Tera Online services the account paid out through', () => {
+    const m = computeMetrics(
+      [
+        L('10 JUL 25', { debit: 100, description: 'Internet Debit -' }),
+        L('11 JUL 25', { debit: 100, description: 'Internet Debit -' }),
+        L('12 JUL 25', { debit: 100, description: 'Telebirr Debit' }),
+        L('13 JUL 25', { debit: 100, description: 'Ebirr AT Debit' }),
+        L('14 AUG 25', { debit: 30, description: 'Ethio telecom Airtime Dr' }),
+        L('15 AUG 25', { debit: 300, description: 'ET telecom bill debit' }),
+        L('16 AUG 25', { debit: 300, description: 'QR Payment Close Loop' }),
+        // Not Tera Online: cash, card, bank charges, money in
+        L('17 AUG 25', { debit: 1000, description: 'ATM Cash Withdrawal' }),
+        L('18 AUG 25', { debit: 1000, description: 'POS Transactions' }),
+        L('19 AUG 25', { debit: 5, description: 'Tax Amount Due' }),
+        L('20 AUG 25', { credit: 1000, description: 'Telebirr Credit' }),
+      ],
+      END
+    );
+    expect(m.derived.teraOnlineServices).toEqual([
+      'Airtime', 'Bill payment', 'QR / merchant payment', 'Telebirr', 'Transfer within NIB', 'e-birr',
+    ]);
+    expect(m.teraOnlineServicesUsed).toBe(6);
   });
 
   it('averages the balance per day, including days at zero', () => {

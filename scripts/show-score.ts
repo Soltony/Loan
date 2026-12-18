@@ -16,14 +16,17 @@ import { checkLoanEligibility } from '../src/actions/eligibility';
 import { parseStoredPayload } from '../src/lib/customer-data-api';
 import { loadCustomerInfoCopies } from '../src/lib/customer-info';
 import { loadDataFetchSettings } from '../src/lib/data-fetch-settings';
-import { figuresForAccount, statementFiguresEnabled, statementScoringData } from '../src/lib/statement-figures';
+import {
+  BUILT_IN_FIGURES_VERSION,
+  STATEMENT_FIGURE_FIELDS,
+  figuresForAccount,
+  statementFiguresEnabled,
+  statementScoringData,
+} from '../src/lib/statement-figures';
 import { loadStatementParameters } from '../src/lib/statement-parameters';
 import { evaluateCondition } from '../src/lib/utils';
 
-const STATEMENT_FIELDS = [
-  'avgMonthlyDeposit', 'avgBalance', 'monthsAtEbirr', 'txCountRelevant', 'billPaymentsCount',
-  'avgMonthlyAirtimeCount', 'avgMonthlyAirtimeValue', 'avgUniqueDepositSources', 'withdrawalToDepositRatio',
-];
+const STATEMENT_FIELDS: string[] = [...STATEMENT_FIGURE_FIELDS];
 
 // The same conversion the eligibility check applies to a rule's field name.
 const toCamelCase = (str: string) =>
@@ -77,6 +80,12 @@ async function main() {
       console.log(Object.keys(used).length
         ? '   used for scoring: yes'
         : `   used for scoring: NO - older than ${settings.statementMaxAgeDays} days (Scoring Engine > Customer Data Fetching)`);
+      if ((figures.figuresVersion ?? 1) !== BUILT_IN_FIGURES_VERSION) {
+        console.log(
+          `   computed the old way (version ${figures.figuresVersion ?? 1}, now ${BUILT_IN_FIGURES_VERSION}): rules on figures it lacks ` +
+            'answer "still checking" until the statement is fetched again (needs the data API and ODS)'
+        );
+      }
     }
   }
   const statementFields = new Set([...STATEMENT_FIELDS, ...(await loadStatementParameters()).map((d) => d.field)]);

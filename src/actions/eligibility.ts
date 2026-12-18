@@ -14,7 +14,8 @@ import { getPhoneNumbersForAccount } from '@/lib/account-utils';
 import { parseStoredPayload } from '@/lib/customer-data-api';
 import { STATEMENT_FIGURE_FIELDS, statementFiguresEnabled, statementScoringData } from '@/lib/statement-figures';
 import { loadStatementParameters } from '@/lib/statement-parameters';
-import { isLoanOverdue, repaymentHistory } from '@/lib/credit-history';
+import { isLoanOverdue, lastLoanRepayment, repaymentHistory } from '@/lib/credit-history';
+import { customerScoringFields } from '@/lib/customer-scoring-fields';
 import { getAsOfDate } from '@/lib/date-utils';
 import type { ScoringParameter as ScoringParameterType } from '@/lib/types';
 import { Prisma } from '@prisma/client';
@@ -107,13 +108,24 @@ async function getBorrowerDataForScoring(
         if (value != null) combinedData[key] = value;
     }
     
+    // Age, months since account opening and employed/unemployed, worked out from customer info
+    // (see customer-scoring-fields.ts). Uploaded columns of the same name win.
+    Object.assign(combinedData, customerScoringFields(combinedData, getAsOfDate()));
+
     // Loan history across every phone number linked to this account, so it survives a change of
-    // phone number. See credit-history.ts for what counts as on time.
+    // phone number. See credit-history.ts for what counts as on time and as arrears.
     const previousLoans = await prisma.loan.findMany({
         where: { borrowerId: { in: allPhoneNumbersForAccount } },
-        select: { repaymentStatus: true, repaymentBehavior: true, disbursedDate: true },
+        select: {
+            repaymentStatus: true,
+            repaymentBehavior: true,
+            disbursedDate: true,
+            dueDate: true,
+            installments: { select: { dueDate: true, amount: true, paidAmount: true, paidAt: true, status: true } },
+        },
     });
     Object.assign(combinedData, repaymentHistory(previousLoans));
+    combinedData.lastLoanRepayment = lastLoanRepayment(previousLoans, getAsOfDate());
 
     return { data: combinedData, statement: statementData };
 }

@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Loader2, RefreshCw, Search } from 'lucide-react';
 import { usePermissions } from '@/hooks/use-permissions';
 import type { FiguresLookupResponse, FiguresLookupResult } from '@/lib/statement-figures-lookup';
+import type { BorrowerScoring, ProviderPoints } from '@/lib/score-points';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -60,6 +61,21 @@ function panelsOf(data: FiguresLookupResponse): Panel[] {
   return [...byAccount.values(), ...withoutAccount];
 }
 
+/** The points of the panel's account: those of the first phone scored on it (phones of one account share them). */
+function scoringOf(panel: Panel): BorrowerScoring | null {
+  return panel.borrowers.find((b) => b.scoring && b.activeAccount === panel.account)?.scoring ?? null;
+}
+
+/** Points for a field: scored / the most the parameter gives; "—" when the provider's rules do not use the field. */
+function pointsText(p: ProviderPoints, field: string, fromStatement: boolean) {
+  const fp = p.byField[field];
+  if (!fp || (fromStatement && p.notScoredBecause)) return '—';
+  return `${fp.points} / ${fp.max}`;
+}
+
+const pointsHeader = (p: ProviderPoints, scoring: BorrowerScoring) =>
+  scoring.providers.length > 1 ? `Points: ${p.providerName}` : 'Points';
+
 /** The phones of a panel: those whose customer info holds the figures, and those scored on the account. */
 function phonesOf(panel: Panel) {
   const phones = new Map<string, boolean>();
@@ -107,8 +123,10 @@ export function StatementFiguresCard() {
       const found = body as FiguresLookupResponse;
       setData(found);
       if (!found.canFetch) return;
+      // Fetch by itself when nothing is saved, or what is saved predates the current figures (scoring
+      // would answer "still checking" until then).
       for (const b of found.borrowers) {
-        if (b.isBorrower && b.activeAccount && !b.figuresSaved && !lookup.autoFetched.has(b.phone)) {
+        if (b.isBorrower && b.activeAccount && (!b.figuresSaved || b.figuresOutdated) && !lookup.autoFetched.has(b.phone)) {
           lookup.autoFetched.add(b.phone);
           void fetchFigures(lookup, q, b.phone);
         }
@@ -171,9 +189,10 @@ export function StatementFiguresCard() {
       <CardHeader>
         <CardTitle>Saved Statement Figures</CardTitle>
         <CardDescription>
-          The figures scoring uses for an account, and the loan limit each active product gives. Enter an account
-          number or a phone number. When no figures are saved for a phone&apos;s active account, its statement is
-          fetched from the bank&apos;s database and the figures are saved, as when the customer opens the mini-app.
+          The figures and customer details scoring uses for an account, the points each one gives, and the loan
+          limit each active product gives. Enter an account number or a phone number. When no figures are saved for a phone&apos;s active account, or they were worked
+          out before the figures last changed, its statement is fetched from the bank&apos;s database and the figures
+          are saved, as when the customer opens the mini-app.
           Each lookup and fetch is recorded in the audit log.
         </CardDescription>
       </CardHeader>
@@ -247,7 +266,7 @@ export function StatementFiguresCard() {
                 />
               ))}
 
-              {r && <FiguresTables result={r} withoutBalances={data.withoutBalances} />}
+              <FiguresTables result={r} scoring={scoringOf(panel)} withoutBalances={data.withoutBalances} />
 
               {panel.borrowers.map((b) => (
                 <LimitsFor key={b.phone} borrower={b} updating={!!fetches[b.phone]?.running} />
@@ -315,44 +334,63 @@ function FetchStatus({ borrower: b, state, canFetch, showPhone, onFetch }: {
   return null;
 }
 
-/** The saved figures and the months behind the averages. */
-function FiguresTables({ result: r, withoutBalances }: { result: FiguresLookupResult; withoutBalances: boolean }) {
+/**
+ * The saved figures, the customer-info and loan-history fields, the points each gives under the
+ * approved scoring rules, and the months behind the averages.
+ */
+function FiguresTables({ result: r, scoring, withoutBalances }: {
+  result: FiguresLookupResult | null;
+  scoring: BorrowerScoring | null;
+  withoutBalances: boolean;
+}) {
+  const providers = scoring?.providers ?? [];
   return (
     <>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Figure</TableHead>
-            <TableHead>Field in rules</TableHead>
-            <TableHead className="text-right">Value</TableHead>
-            <TableHead className="hidden md:table-cell">What it is</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {r.figures.map((f) => (
-            <TableRow key={f.field}>
-              <TableCell className="font-medium">{f.label}</TableCell>
-              <TableCell><code className="text-xs">{f.field}</code></TableCell>
-              <TableCell className="text-right tabular-nums">
-                {f.value == null && f.field === 'avgBalance' && withoutBalances ? 'not calculated' : formatValue(f.value, f.kind)}
-              </TableCell>
-              <TableCell className="hidden text-sm text-muted-foreground md:table-cell">{f.about}</TableCell>
+      {r && (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Figure</TableHead>
+              <TableHead>Field in rules</TableHead>
+              <TableHead className="text-right">Value</TableHead>
+              {providers.map((p) => <TableHead key={p.providerId} className="text-right">{pointsHeader(p, scoring!)}</TableHead>)}
+              <TableHead className="hidden md:table-cell">What it is</TableHead>
             </TableRow>
-          ))}
-          {r.custom.map((c) => (
-            <TableRow key={c.field}>
-              <TableCell className="font-medium">{c.name}</TableCell>
-              <TableCell><code className="text-xs">{c.field}</code></TableCell>
-              <TableCell className="text-right tabular-nums">{formatValue(c.value, 'decimal')}</TableCell>
-              <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
-                Statement parameter{c.current ? '' : ' - defined or changed after these figures were saved, so not used until the next fetch'}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {r.figures.map((f) => (
+              <TableRow key={f.field}>
+                <TableCell className="font-medium">{f.label}</TableCell>
+                <TableCell><code className="text-xs">{f.field}</code></TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {f.value == null && f.field === 'avgBalance' && withoutBalances ? 'not calculated' : formatValue(f.value, f.kind)}
+                </TableCell>
+                {providers.map((p) => (
+                  <TableCell key={p.providerId} className="text-right tabular-nums">{pointsText(p, f.field, true)}</TableCell>
+                ))}
+                <TableCell className="hidden text-sm text-muted-foreground md:table-cell">{f.about}</TableCell>
+              </TableRow>
+            ))}
+            {r.custom.map((c) => (
+              <TableRow key={c.field}>
+                <TableCell className="font-medium">{c.name}</TableCell>
+                <TableCell><code className="text-xs">{c.field}</code></TableCell>
+                <TableCell className="text-right tabular-nums">{formatValue(c.value, 'decimal')}</TableCell>
+                {providers.map((p) => (
+                  <TableCell key={p.providerId} className="text-right tabular-nums">{pointsText(p, c.field, true)}</TableCell>
+                ))}
+                <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
+                  Statement parameter{c.current ? '' : ' - defined or changed after these figures were saved, so not used until the next fetch'}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
 
-      {r.months.length > 0 && (
+      {scoring && <OtherFieldsTable scoring={scoring} />}
+
+      {r && r.months.length > 0 && (
         <div className="space-y-2">
           <p className="text-sm font-medium">Month by month</p>
           <Table>
@@ -384,6 +422,67 @@ function FiguresTables({ result: r, withoutBalances }: { result: FiguresLookupRe
         </div>
       )}
     </>
+  );
+}
+
+/** Customer-info and loan-history fields with the values scoring reads, their points, and the score. */
+function OtherFieldsTable({ scoring }: { scoring: BorrowerScoring }) {
+  const providers = scoring.providers;
+  const show = (v: string | number | null) =>
+    v == null ? '—' : typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: 2 }) : v;
+  return (
+    <div className="space-y-2">
+      <p className="text-sm font-medium">Customer info and loan history</p>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Field</TableHead>
+            <TableHead>Field in rules</TableHead>
+            <TableHead className="text-right">Value</TableHead>
+            {providers.map((p) => <TableHead key={p.providerId} className="text-right">{pointsHeader(p, scoring)}</TableHead>)}
+            <TableHead className="hidden md:table-cell">What it is</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {scoring.fields.map((f) => (
+            <TableRow key={f.key}>
+              <TableCell className="font-medium">{f.label}</TableCell>
+              <TableCell><code className="text-xs">{f.field}</code></TableCell>
+              <TableCell className="text-right tabular-nums">{show(f.value)}</TableCell>
+              {providers.map((p) => (
+                <TableCell key={p.providerId} className="text-right tabular-nums">{pointsText(p, f.key, false)}</TableCell>
+              ))}
+              <TableCell className="hidden text-sm text-muted-foreground md:table-cell">{f.about}</TableCell>
+            </TableRow>
+          ))}
+          {providers.length > 0 && (
+            <TableRow className="font-semibold">
+              <TableCell>Score</TableCell>
+              <TableCell />
+              <TableCell />
+              {providers.map((p) => (
+                <TableCell key={p.providerId} className="text-right tabular-nums">
+                  {p.notScoredBecause ? '—' : `${p.total} / ${p.max}`}
+                </TableCell>
+              ))}
+              <TableCell className="hidden text-sm font-normal text-muted-foreground md:table-cell">
+                Both tables together: the score the loan limit below is worked out from, unless the check stops
+                before scoring (a non-performing or overdue loan, for example).
+              </TableCell>
+            </TableRow>
+          )}
+        </TableBody>
+      </Table>
+      {providers.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No provider shown here has approved scoring rules, so there are no points.</p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Points: the best matching rule of the approved scoring rules, out of the most that parameter can give. — means the
+          rules do not use the field.
+          {providers.filter((p) => p.notScoredBecause).map((p) => ` ${scoring.providers.length > 1 ? `${p.providerName}: ` : ''}Not scored: ${p.notScoredBecause}`).join('')}
+        </p>
+      )}
+    </div>
   );
 }
 

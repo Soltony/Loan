@@ -42,10 +42,10 @@ function figures(overrides: Partial<StatementFigures> = {}): StatementFigures {
 const active = [{ phone: '251911223344', isActiveAccount: true }];
 
 describe('describeFigures', () => {
-  it('shows all nine figures in order, with a missing balance as null', () => {
+  it('shows all ten figures in order, with a missing balance as null', () => {
     const view = describeFigures(figures(), active, { maxAgeDays: 31, definitions: [telebirr], now: NOW });
     expect(view.figures.map((f) => f.field)).toEqual(BUILT_IN_FIGURES.map((f) => f.field));
-    expect(view.figures).toHaveLength(9);
+    expect(view.figures).toHaveLength(10);
     expect(view.figures.find((f) => f.field === 'avgMonthlyDeposit')!.value).toBe(10759.31);
     expect(view.figures.find((f) => f.field === 'avgBalance')!.value).toBeNull();
   });
