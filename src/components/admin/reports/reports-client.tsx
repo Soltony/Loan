@@ -153,7 +153,7 @@ export function ReportsClient({ providers }: { providers: LoanProvider[] }) {
           value={tab}
           // Paging, order and status filters belong to the tab they were set on.
           onValueChange={(next) =>
-            update({ tab: next as ReportTab, sort: undefined, status: undefined, agingClass: undefined })
+            update({ tab: next as ReportTab, sort: undefined, status: undefined, agingClass: undefined, method: undefined })
           }
           className="space-y-4"
         >

@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Download,
   Loader2,
+  Pencil,
   ShieldCheck,
   Undo2,
 } from 'lucide-react';
@@ -22,7 +23,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { Separator } from '@/components/ui/separator';
 import { useToast } from '@/hooks/use-toast';
 import { BUCKET_LABELS, type AllocationBucket } from '@/lib/manual-repayment';
-import { BalanceBreakdown, StatusBadge, dateOnly, dateTime, money, sourceLabel } from './shared';
+import type { FieldChange } from '@/lib/manual-repayment-entry';
+import { RepaymentEditForm } from './repayment-edit-form';
+import { BalanceBreakdown, StatusBadge, dateOnly, dateTime, isEditableBy, money, sourceLabel } from './shared';
 import type { AuditTrailEntry, ManualRepaymentRow } from './types';
 
 type PendingAction = 'approve' | 'reject' | 'request-reversal' | 'approve-reversal' | 'decline-reversal';
@@ -38,6 +41,8 @@ export function RepaymentDetailDialog({
   currentUserId,
   canDecide,
   canReverse,
+  canEdit,
+  startInEdit = false,
 }: {
   repaymentId: string | null;
   open: boolean;
@@ -46,6 +51,10 @@ export function RepaymentDetailDialog({
   currentUserId: string | undefined;
   canDecide: boolean;
   canReverse: boolean;
+  /** May record repayments, so may correct their own. */
+  canEdit: boolean;
+  /** Open straight on the edit form, and close when it is done. */
+  startInEdit?: boolean;
 }) {
   const { toast } = useToast();
   const [repayment, setRepayment] = useState<ManualRepaymentRow | null>(null);
@@ -54,6 +63,7 @@ export function RepaymentDetailDialog({
   const [action, setAction] = useState<PendingAction | null>(null);
   const [reason, setReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
 
   const load = useCallback(async () => {
     if (!repaymentId) return;
@@ -75,9 +85,11 @@ export function RepaymentDetailDialog({
     if (open && repaymentId) {
       setAction(null);
       setReason('');
+      setIsEditing(startInEdit);
+      setRepayment(null);
       void load();
     }
-  }, [open, repaymentId, load]);
+  }, [open, repaymentId, startInEdit, load]);
 
   const submit = async () => {
     if (!repayment || !action) return;
@@ -97,7 +109,7 @@ export function RepaymentDetailDialog({
         ? `/api/manual-repayments/${repayment.id}/decision`
         : `/api/manual-repayments/${repayment.id}/reversal`;
       const body = isDecision
-        ? { approved: action === 'approve', ...(action === 'reject' ? { rejectionReason: reason.trim() } : {}) }
+        ? { approved: action === 'approve', updatedAt: repayment.updatedAt, ...(action === 'reject' ? { rejectionReason: reason.trim() } : {}) }
         : {
             action:
               action === 'request-reversal'
@@ -114,6 +126,12 @@ export function RepaymentDetailDialog({
         body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 409) {
+        // The repayment moved on since it was opened: show it as it is now, and make
+        // the checker start the decision again.
+        setAction(null);
+        await load();
+      }
       if (!res.ok) throw new Error(data?.error || 'The request could not be completed.');
 
       toast({ title: 'Done', description: successMessage(action, data) });
@@ -147,6 +165,9 @@ export function RepaymentDetailDialog({
   const isOwnReversalRequest = repayment?.reversalRequestedById === currentUserId;
   const canApproveThis = canDecide && repayment?.status === 'PENDING_APPROVAL' && !isOwnEntry;
   const canRequestReversalOnThis = canReverse && repayment?.status === 'APPROVED';
+  const canEditThis = canEdit && !!repayment && isEditableBy(repayment, currentUserId);
+  const showEditForm = isEditing && canEditThis;
+  const leaveEdit = () => (startInEdit ? onOpenChange(false) : setIsEditing(false));
   const canDecideReversal = canDecide && repayment?.status === 'PENDING_REVERSAL' && !isOwnReversalRequest;
 
   return (
@@ -168,6 +189,17 @@ export function RepaymentDetailDialog({
           <div className="flex items-center justify-center py-10">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
+        ) : repayment && showEditForm ? (
+          <RepaymentEditForm
+            key={`${repayment.id}:${repayment.updatedAt}`}
+            repayment={repayment}
+            onCancel={leaveEdit}
+            onSaved={() => {
+              leaveEdit();
+              onChanged();
+              if (!startInEdit) void load();
+            }}
+          />
         ) : repayment ? (
           <div className="space-y-5">
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
@@ -246,6 +278,7 @@ export function RepaymentDetailDialog({
                     <p className="text-xs text-muted-foreground">
                       {entry.actorName} · IP {entry.ipAddress || 'N/A'}
                     </p>
+                    <TrailDetails entry={entry} />
                   </li>
                 ))}
               </ol>
@@ -283,62 +316,70 @@ export function RepaymentDetailDialog({
           </div>
         ) : null}
 
-        <DialogFooter className="gap-2 sm:justify-between">
-          <div className="flex flex-wrap gap-2">
-            {canApproveThis && !action && (
-              <>
-                <Button onClick={() => setAction('approve')}>
-                  <ShieldCheck className="mr-2 h-4 w-4" />
-                  Approve &amp; post
+        {!showEditForm && (
+          <DialogFooter className="gap-2 sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              {canEditThis && !action && (
+                <Button onClick={() => setIsEditing(true)}>
+                  <Pencil className="mr-2 h-4 w-4" />
+                  {repayment.status === 'REJECTED' ? 'Edit & resubmit' : 'Edit'}
                 </Button>
-                <Button variant="destructive" onClick={() => setAction('reject')}>
-                  Reject
-                </Button>
-              </>
-            )}
-            {canDecide && repayment?.status === 'PENDING_APPROVAL' && isOwnEntry && (
-              <p className="text-sm text-muted-foreground">
-                You recorded this repayment, so another checker has to approve it.
-              </p>
-            )}
-            {canRequestReversalOnThis && !action && (
-              <Button variant="outline" onClick={() => setAction('request-reversal')}>
-                <Undo2 className="mr-2 h-4 w-4" />
-                Request reversal
-              </Button>
-            )}
-            {canDecideReversal && !action && (
-              <>
-                <Button variant="destructive" onClick={() => setAction('approve-reversal')}>
+              )}
+              {canApproveThis && !action && (
+                <>
+                  <Button onClick={() => setAction('approve')}>
+                    <ShieldCheck className="mr-2 h-4 w-4" />
+                    Approve &amp; post
+                  </Button>
+                  <Button variant="destructive" onClick={() => setAction('reject')}>
+                    Reject
+                  </Button>
+                </>
+              )}
+              {canDecide && repayment?.status === 'PENDING_APPROVAL' && isOwnEntry && (
+                <p className="text-sm text-muted-foreground">
+                  You recorded this repayment, so another checker has to approve it.
+                </p>
+              )}
+              {canRequestReversalOnThis && !action && (
+                <Button variant="outline" onClick={() => setAction('request-reversal')}>
                   <Undo2 className="mr-2 h-4 w-4" />
-                  Approve reversal
+                  Request reversal
                 </Button>
-                <Button variant="outline" onClick={() => setAction('decline-reversal')}>
-                  Decline reversal
-                </Button>
-              </>
-            )}
-          </div>
+              )}
+              {canDecideReversal && !action && (
+                <>
+                  <Button variant="destructive" onClick={() => setAction('approve-reversal')}>
+                    <Undo2 className="mr-2 h-4 w-4" />
+                    Approve reversal
+                  </Button>
+                  <Button variant="outline" onClick={() => setAction('decline-reversal')}>
+                    Decline reversal
+                  </Button>
+                </>
+              )}
+            </div>
 
-          <div className="flex gap-2">
-            {action && (
-              <>
-                <Button variant="ghost" onClick={() => setAction(null)} disabled={isSubmitting}>
-                  Cancel
+            <div className="flex gap-2">
+              {action && (
+                <>
+                  <Button variant="ghost" onClick={() => setAction(null)} disabled={isSubmitting}>
+                    Cancel
+                  </Button>
+                  <Button onClick={submit} disabled={isSubmitting}>
+                    {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                    Confirm
+                  </Button>
+                </>
+              )}
+              {!action && (
+                <Button variant="outline" onClick={() => onOpenChange(false)}>
+                  Close
                 </Button>
-                <Button onClick={submit} disabled={isSubmitting}>
-                  {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  Confirm
-                </Button>
-              </>
-            )}
-            {!action && (
-              <Button variant="outline" onClick={() => onOpenChange(false)}>
-                Close
-              </Button>
-            )}
-          </div>
-        </DialogFooter>
+              )}
+            </div>
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -370,6 +411,41 @@ function Callout({
     <div className={`rounded-md border p-3 text-sm ${classes}`}>
       <p className="text-xs font-semibold uppercase tracking-wide">{title}</p>
       <p className="mt-1 whitespace-pre-wrap">{children}</p>
+    </div>
+  );
+}
+
+const CHANGE_LABELS: Record<FieldChange['field'], string> = {
+  amount: 'Amount',
+  paymentSource: 'Payment source',
+  referenceNumber: 'Reference',
+  paymentDate: 'Payment date',
+  remarks: 'Remarks',
+  receipt: 'Receipt',
+};
+
+function changeValue(field: FieldChange['field'], value: FieldChange['from']) {
+  if (value === null || value === '') return 'none';
+  if (field === 'amount') return `${money(Number(value))} ETB`;
+  if (field === 'paymentSource') return sourceLabel(String(value));
+  if (field === 'paymentDate') return dateOnly(String(value));
+  return String(value);
+}
+
+/** Why an entry was rejected, and what an edit changed: a checker reviews it again on this. */
+function TrailDetails({ entry }: { entry: AuditTrailEntry }) {
+  if (!entry.details || typeof entry.details === 'string') return null;
+  const { rejectionReason, changes } = entry.details as { rejectionReason?: string; changes?: FieldChange[] };
+  if (!rejectionReason && !changes) return null;
+  return (
+    <div className="mt-1 space-y-0.5 text-xs">
+      {rejectionReason && <p className="whitespace-pre-wrap">Reason: {rejectionReason}</p>}
+      {changes?.length === 0 && <p>Sent again without changes.</p>}
+      {changes?.map((c) => (
+        <p key={c.field}>
+          {CHANGE_LABELS[c.field] ?? c.field}: {changeValue(c.field, c.from)} → {changeValue(c.field, c.to)}
+        </p>
+      ))}
     </div>
   );
 }

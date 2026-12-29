@@ -1,8 +1,7 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
-import { format } from 'date-fns';
-import { AlertTriangle, ArrowLeft, Loader2, Paperclip, Search, X } from 'lucide-react';
+import { useState } from 'react';
+import { AlertTriangle, ArrowLeft, Loader2, Search } from 'lucide-react';
 import {
   Card,
   CardContent,
@@ -14,16 +13,6 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { Badge } from '@/components/ui/badge';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import {
   Dialog,
   DialogContent,
@@ -33,62 +22,26 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
-import {
-  ALLOWED_ATTACHMENT_TYPES,
-  MAX_ATTACHMENT_BYTES,
-  PAYMENT_SOURCES,
-  PAYMENT_SOURCE_LABELS,
-  type PaymentSource,
-} from '@/lib/manual-repayment';
 import { BalanceBreakdown, dateOnly, money, sourceLabel } from './shared';
+import { ProblemList, RepaymentFields, emptyRepayment, repaymentBody, repaymentProblems } from './repayment-fields';
 import type { LoanSearchResult, Policy } from './types';
-
-interface Attachment {
-  name: string;
-  type: (typeof ALLOWED_ATTACHMENT_TYPES)[number];
-  size: number;
-  data: string;
-}
 
 export function RepaymentEntry({ policy, onSubmitted }: { policy: Policy; onSubmitted: () => void }) {
   const { toast } = useToast();
-  const fileInput = useRef<HTMLInputElement>(null);
 
   const [query, setQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [results, setResults] = useState<LoanSearchResult[] | null>(null);
   const [selected, setSelected] = useState<LoanSearchResult | null>(null);
 
-  const [amount, setAmount] = useState('');
-  const [paymentSource, setPaymentSource] = useState<PaymentSource>('CASH');
-  const [referenceNumber, setReferenceNumber] = useState('');
-  const [paymentDate, setPaymentDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
-  const [remarks, setRemarks] = useState('');
-  const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [values, setValues] = useState(() => emptyRepayment());
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const numericAmount = Number(amount);
+  const numericAmount = Number(values.amount);
   const outstanding = selected?.outstanding.total ?? 0;
-  const today = format(new Date(), 'yyyy-MM-dd');
-
-  // Mirrors the server's rules so the Maker is told before submitting (BRD 3.5).
-  const problems = useMemo(() => {
-    if (!selected) return [];
-    const list: string[] = [];
-    if (!Number.isFinite(numericAmount) || numericAmount <= 0) list.push('Enter a repayment amount.');
-    if (!referenceNumber.trim()) list.push('Enter the transaction / reference number.');
-    if (paymentDate > today) list.push('The payment date cannot be in the future.');
-    if (numericAmount > outstanding + 0.01 && policy.overpaymentPolicy === 'REJECT') {
-      list.push(`The amount is more than the outstanding balance of ${money(outstanding)} ETB.`);
-    }
-    if (policy.makerApprovalLimit != null && numericAmount > policy.makerApprovalLimit + 0.01) {
-      list.push(`The amount is above your approval limit of ${money(policy.makerApprovalLimit)} ETB.`);
-    }
-    if (policy.requireAttachment && !attachment) list.push('Attach the receipt or bank slip.');
-    return list;
-  }, [selected, numericAmount, referenceNumber, paymentDate, today, outstanding, policy, attachment]);
+  const problems = selected ? repaymentProblems(values, policy, outstanding) : [];
 
   const overpaymentWarning =
     policy.overpaymentPolicy === 'WARN' && numericAmount > outstanding + 0.01
@@ -118,41 +71,7 @@ export function RepaymentEntry({ policy, onSubmitted }: { policy: Policy; onSubm
     }
   };
 
-  const pickFile = async (file: File | undefined) => {
-    if (!file) return;
-    if (!(ALLOWED_ATTACHMENT_TYPES as readonly string[]).includes(file.type)) {
-      toast({
-        title: 'Unsupported file',
-        description: 'Attach a JPG, PNG, WEBP image or a PDF.',
-        variant: 'destructive',
-      });
-      return;
-    }
-    if (file.size > MAX_ATTACHMENT_BYTES) {
-      toast({
-        title: 'File too large',
-        description: `The receipt must be under ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB.`,
-        variant: 'destructive',
-      });
-      return;
-    }
-    const data = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
-    setAttachment({ name: file.name, type: file.type as Attachment['type'], size: file.size, data });
-  };
-
-  const resetForm = () => {
-    setAmount('');
-    setReferenceNumber('');
-    setRemarks('');
-    setAttachment(null);
-    setPaymentDate(format(new Date(), 'yyyy-MM-dd'));
-    if (fileInput.current) fileInput.current.value = '';
-  };
+  const resetForm = () => setValues((current) => emptyRepayment(current.paymentSource));
 
   const submit = async () => {
     if (!selected) return;
@@ -161,16 +80,7 @@ export function RepaymentEntry({ policy, onSubmitted }: { policy: Policy; onSubm
       const res = await fetch('/api/manual-repayments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          loanId: selected.loanId,
-          amount: numericAmount,
-          paymentSource,
-          referenceNumber: referenceNumber.trim(),
-          // Sent as a local calendar day; the server stores it as the payment date.
-          paymentDate: new Date(`${paymentDate}T00:00:00`).toISOString(),
-          remarks: remarks.trim() || null,
-          attachment,
-        }),
+        body: JSON.stringify({ loanId: selected.loanId, ...repaymentBody(values) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || 'The repayment could not be recorded.');
@@ -224,111 +134,12 @@ export function RepaymentEntry({ policy, onSubmitted }: { policy: Policy; onSubm
               </div>
             )}
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="amount">Repayment amount (ETB)</Label>
-                <Input
-                  id="amount"
-                  type="number"
-                  inputMode="decimal"
-                  min="0"
-                  step="0.01"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  placeholder="0.00"
-                />
-                <button
-                  type="button"
-                  className="text-xs text-primary underline-offset-2 hover:underline"
-                  onClick={() => setAmount(String(selected.outstanding.total.toFixed(2)))}
-                >
-                  Use the full balance ({money(selected.outstanding.total)})
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="source">Payment source</Label>
-                <Select value={paymentSource} onValueChange={(v) => setPaymentSource(v as PaymentSource)}>
-                  <SelectTrigger id="source">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PAYMENT_SOURCES.map((s) => (
-                      <SelectItem key={s} value={s}>
-                        {PAYMENT_SOURCE_LABELS[s]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="reference">Transaction / reference number</Label>
-                <Input
-                  id="reference"
-                  value={referenceNumber}
-                  onChange={(e) => setReferenceNumber(e.target.value)}
-                  placeholder="e.g. FT26198YH98D or the cheque number"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Must be unique. A reference already used on another repayment is refused.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="payment-date">Payment date</Label>
-                <Input
-                  id="payment-date"
-                  type="date"
-                  max={today}
-                  value={paymentDate}
-                  onChange={(e) => setPaymentDate(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor="remarks">Remarks (optional)</Label>
-                <Textarea
-                  id="remarks"
-                  rows={2}
-                  value={remarks}
-                  onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="Anything the checker should know about this payment…"
-                />
-              </div>
-
-              <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor="attachment">
-                  Receipt / bank slip {policy.requireAttachment ? '(required)' : '(optional)'}
-                </Label>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="attachment"
-                    ref={fileInput}
-                    type="file"
-                    accept={ALLOWED_ATTACHMENT_TYPES.join(',')}
-                    onChange={(e) => void pickFile(e.target.files?.[0])}
-                    className="max-w-sm"
-                  />
-                  {attachment && (
-                    <Badge variant="outline" className="gap-1">
-                      <Paperclip className="h-3 w-3" />
-                      {attachment.name}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAttachment(null);
-                          if (fileInput.current) fileInput.current.value = '';
-                        }}
-                        aria-label="Remove attachment"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </Badge>
-                  )}
-                </div>
-              </div>
-            </div>
+            <RepaymentFields
+              values={values}
+              onChange={(patch) => setValues((current) => ({ ...current, ...patch }))}
+              policy={policy}
+              fullBalance={outstanding}
+            />
 
             {overpaymentWarning && (
               <p className="flex items-start gap-2 rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-300">
@@ -336,13 +147,7 @@ export function RepaymentEntry({ policy, onSubmitted }: { policy: Policy; onSubm
                 {overpaymentWarning}
               </p>
             )}
-            {problems.length > 0 && amount !== '' && (
-              <ul className="space-y-1 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
-                {problems.map((p) => (
-                  <li key={p}>• {p}</li>
-                ))}
-              </ul>
-            )}
+            {values.amount !== '' && <ProblemList problems={problems} />}
           </CardContent>
           <CardFooter className="justify-end gap-2">
             <Button variant="ghost" onClick={resetForm}>
@@ -367,9 +172,9 @@ export function RepaymentEntry({ policy, onSubmitted }: { policy: Policy; onSubm
               <Row label="Customer" value={selected.customerName || selected.telephone} />
               <Row label="Loan" value={selected.loanId} />
               <Row label="Amount" value={`${money(numericAmount)} ETB`} />
-              <Row label="Source" value={sourceLabel(paymentSource)} />
-              <Row label="Reference" value={referenceNumber.trim()} />
-              <Row label="Payment date" value={paymentDate} />
+              <Row label="Source" value={sourceLabel(values.paymentSource)} />
+              <Row label="Reference" value={values.referenceNumber.trim()} />
+              <Row label="Payment date" value={values.paymentDate} />
               <Row label="Balance before" value={`${money(outstanding)} ETB`} />
             </dl>
             <DialogFooter>

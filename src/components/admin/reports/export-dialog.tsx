@@ -23,7 +23,7 @@ import {
   type ReportFilters,
 } from './lib/report-filters';
 
-/** The export's request: the filters in view; one tab's export also takes its status, class and order. */
+/** The export's request: the filters in view; one tab's export also takes its status, class, payment method and order. */
 export function exportQuery(filters: ReportFilters, sheets: string[], tabOnly: boolean): Record<string, string> {
   return {
     ...scopeParams(filters),
@@ -31,6 +31,7 @@ export function exportQuery(filters: ReportFilters, sheets: string[], tabOnly: b
     ...(filters.search && { search: filters.search }),
     ...(tabOnly && filters.status && { status: filters.status }),
     ...(tabOnly && filters.agingClass && { class: filters.agingClass }),
+    ...(tabOnly && filters.method && { method: filters.method }),
     ...(tabOnly && filters.sort && { sortBy: filters.sort.by, sortDir: filters.sort.dir }),
   };
 }
@@ -97,7 +98,7 @@ export function ExportDialog({
           <DialogDescription>
             Each selected report becomes its own sheet in the workbook. The current filters ({periodLabel(filters)}
             {filters.search ? `, search “${filters.search}”` : ''}) apply to all of them; exporting just this tab also
-            keeps its status filter and sort order.
+            keeps its own filter (status or payment method) and sort order.
           </DialogDescription>
         </DialogHeader>
         <div className="max-h-[50vh] space-y-1 overflow-y-auto pr-1">

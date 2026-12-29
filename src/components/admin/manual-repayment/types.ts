@@ -54,6 +54,7 @@ export interface ManualRepaymentRow {
   reversalRequestedAt: string | null;
   reversedAt: string | null;
   createdAt: string;
+  updatedAt: string;
   loan: {
     id: string;
     loanAmount: number;

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { repaymentMethodFilter } from '@/lib/repayment-method';
 import { agingClassFilter } from '@/lib/reports/aging';
 import { loanStatusFilter } from '@/lib/reports/borrowers';
 import { buildReportWorkbook, EXPORT_SHEETS, exportFileName, parseSheets } from '@/lib/reports/export';
@@ -41,6 +42,7 @@ export async function GET(req: NextRequest) {
       tzOffset,
       scope,
       status: loanStatusFilter(params.get('status')),
+      method: repaymentMethodFilter(params.get('method')),
       classification: agingClassFilter(params.get('class')),
       params,
     });

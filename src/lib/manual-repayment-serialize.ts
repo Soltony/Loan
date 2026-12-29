@@ -66,6 +66,8 @@ export function serializeManualRepayment(row: ManualRepaymentWithRelations) {
     reversalRequestedAt: row.reversalRequestedAt?.toISOString() ?? null,
     reversedAt: row.reversedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
+    /** The version on screen: a decision or an edit is refused if the row changed since. */
+    updatedAt: row.updatedAt.toISOString(),
     loan: row.loan
       ? {
           id: row.loan.id,

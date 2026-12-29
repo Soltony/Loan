@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { getUserFromSession } from "@/lib/user";
 import { createAuditLog } from "@/lib/audit-log";
 import { normalizeFtReference } from "@/lib/repayment-reference";
+import { findManualRepaymentConflict } from "@/lib/manual-repayment-reference";
 
 const RESOLVABLE_STATUSES = ["PENDING", "FAILED"];
 
@@ -111,6 +112,12 @@ export async function POST(req: NextRequest) {
       },
       { status: 200 }
     );
+  }
+
+  // The same transfer keyed in as a manual repayment must not be credited again here.
+  const manualConflict = await findManualRepaymentConflict(prisma, ftReference);
+  if (manualConflict) {
+    return NextResponse.json({ error: manualConflict }, { status: 409 });
   }
 
   // Create the pending change for maker-checker approval

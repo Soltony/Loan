@@ -1,6 +1,16 @@
 'use client';
 
 import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { CHANNEL_METHODS, MANUAL_METHODS, type RepaymentMethod } from '@/lib/repayment-method';
 import { LOAN_STATUSES } from '../lib/report-filters';
 import { AGING_CLASSES, type AgingClass, type LoanStatus } from '../types';
 
@@ -37,6 +47,39 @@ function Segmented<V extends string>({
 export function LoanStatusFilter({ value, onChange }: { value?: LoanStatus; onChange: (status?: LoanStatus) => void }) {
   return (
     <Segmented label="Loan status" options={[{ label: 'All statuses' }, ...LOAN_STATUSES]} value={value} onChange={onChange} />
+  );
+}
+
+/** Payment method filter of the Repayments tab: the channels, and manual repayments by source. */
+export function PaymentMethodFilter({
+  value,
+  onChange,
+}: {
+  value?: RepaymentMethod;
+  onChange: (method?: RepaymentMethod) => void;
+}) {
+  return (
+    <Select value={value ?? 'all'} onValueChange={(v) => onChange(v === 'all' ? undefined : (v as RepaymentMethod))}>
+      <SelectTrigger className="w-[260px]" aria-label="Payment method">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="all">All Payment Methods</SelectItem>
+        {CHANNEL_METHODS.map((m) => (
+          <SelectItem key={m.value} value={m.value}>
+            {m.label}
+          </SelectItem>
+        ))}
+        <SelectGroup>
+          <SelectLabel>Manual repayments</SelectLabel>
+          {MANUAL_METHODS.map((m) => (
+            <SelectItem key={m.value} value={m.value}>
+              {m.label}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
   );
 }
 

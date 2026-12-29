@@ -35,6 +35,8 @@ import { findReferenceConflict } from '@/lib/manual-repayment-reference';
 const decisionSchema = z
   .object({
     approved: z.boolean(),
+    /** The version of the entry the checker reviewed. */
+    updatedAt: z.string().optional(),
     rejectionReason: z.string().trim().min(5).max(1000).optional(),
   })
   .refine((v) => v.approved || !!v.rejectionReason, {
@@ -77,6 +79,14 @@ export async function POST(req: NextRequest, { params }: { params: any }) {
       );
     }
 
+    // The Maker may correct a waiting entry: only what the checker saw can be decided.
+    if (body.updatedAt !== repayment.updatedAt.toISOString()) {
+      return NextResponse.json(
+        { error: 'This repayment was edited after you opened it. Review the new details before deciding.' },
+        { status: 409 },
+      );
+    }
+
     if (!body.approved) {
       return await reject(repayment, user, body.rejectionReason!, { ipAddress, userAgent });
     }
@@ -101,7 +111,7 @@ async function reject(
   // Free the reference: the money never reached the loan, and the branch has to be
   // able to re-submit the same genuine bank reference once the entry is corrected.
   const { count } = await prisma.manualRepayment.updateMany({
-    where: { id: repayment.id, status: 'PENDING_APPROVAL' },
+    where: { id: repayment.id, status: 'PENDING_APPROVAL', updatedAt: repayment.updatedAt },
     data: {
       status: 'REJECTED',
       checkerId: user.id,
@@ -183,17 +193,20 @@ async function approve(repayment: Repayment, user: Actor, ctx: RequestContext) {
   }
 
   // The same transfer may have reached the portal through another channel since entry.
-  const referenceConflict = await findReferenceConflict(prisma, repayment.referenceNumber, repayment.id);
+  const referenceConflict = await findReferenceConflict(prisma, repayment.referenceNumber, {
+    excludeId: repayment.id,
+    postedOnly: true,
+  });
   if (referenceConflict) {
     return NextResponse.json({ error: `${referenceConflict} Reject the entry.` }, { status: 409 });
   }
 
   const posted = await prisma.$transaction(async (tx) => {
-    // Claim the row first. A second checker approving the same repayment finds
-    // zero rows updated and the whole transaction unwinds, so the ledger entries
-    // this block is about to write are never booked twice.
+    // Claim the row first. A second checker approving the same repayment, or an edit
+    // saved meanwhile, finds zero rows updated and the whole transaction unwinds, so
+    // the ledger entries this block is about to write are never booked twice.
     const claimed = await tx.manualRepayment.updateMany({
-      where: { id: repayment.id, status: 'PENDING_APPROVAL' },
+      where: { id: repayment.id, status: 'PENDING_APPROVAL', updatedAt: repayment.updatedAt },
       data: {
         status: 'APPROVED',
         checkerId: user.id,

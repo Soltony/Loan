@@ -24,28 +24,50 @@ type Db = Pick<
   'manualRepayment' | 'paymentTransaction' | 'pendingPayment' | 'pendingChange' | 'nplCreditNotification'
 >;
 
+interface ConflictOptions {
+  excludeId?: string;
+  postedOnly?: boolean;
+}
+
 /**
- * Why the reference cannot be used, or null when it is free. Pass `approvingId` when a
- * checker approves an entry: the entry itself is ignored, and only posted manual
- * repayments count, so two waiting entries do not block each other.
+ * The manual repayment already holding the reference, in words, or null. Also what a
+ * pending payment resolution is checked against, so one FT is not credited both ways.
+ */
+export async function findManualRepaymentConflict(
+  db: Pick<Db, 'manualRepayment'>,
+  reference: string,
+  { excludeId, postedOnly = false }: ConflictOptions = {},
+): Promise<string | null> {
+  const ref = normalizeReference(reference);
+  const manual = await db.manualRepayment.findFirst({
+    where: {
+      referenceNumber: ref,
+      status: { in: postedOnly ? POSTED_STATUSES : LIVE_STATUSES },
+      ...(excludeId ? { id: { not: excludeId } } : {}),
+    },
+    select: { paymentSource: true, status: true },
+  });
+  if (!manual) return null;
+  const source = PAYMENT_SOURCE_LABELS[manual.paymentSource as PaymentSource] ?? manual.paymentSource;
+  const status = manual.status.replace(/_/g, ' ').toLowerCase();
+  return `Reference ${ref} is already used on a manual repayment (${source}, ${status}).`;
+}
+
+/**
+ * Why the reference cannot be used, or null when it is free. `excludeId` is the entry
+ * being edited or approved, which holds the reference itself. `postedOnly` is for an
+ * approval: other waiting entries do not count, so two of them do not block each other.
  */
 export async function findReferenceConflict(
   db: Db,
   reference: string,
-  approvingId?: string,
+  options: ConflictOptions = {},
 ): Promise<string | null> {
   const ref = normalizeReference(reference);
   const ft = normalizeFtReference(ref);
 
   const [manual, superApp, pendingPayment, resolution, npl] = await Promise.all([
-    db.manualRepayment.findFirst({
-      where: {
-        referenceNumber: ref,
-        status: { in: approvingId ? POSTED_STATUSES : LIVE_STATUSES },
-        ...(approvingId ? { id: { not: approvingId } } : {}),
-      },
-      select: { paymentSource: true, status: true },
-    }),
+    findManualRepaymentConflict(db, ref, options),
     db.paymentTransaction.findUnique({ where: { transactionId: ref }, select: { txnRef: true } }),
     db.pendingPayment.findUnique({ where: { transactionId: ref }, select: { status: true } }),
     // Resolutions only accept a CBS FT, so anything else cannot be waiting in one.
@@ -62,13 +84,7 @@ export async function findReferenceConflict(
     db.nplCreditNotification.findFirst({ where: { repayTransactionId: ref }, select: { id: true } }),
   ]);
 
-  if (manual) {
-    const source = PAYMENT_SOURCE_LABELS[manual.paymentSource as PaymentSource] ?? manual.paymentSource;
-    return (
-      `Reference ${ref} is already used on another repayment ` +
-      `(${source}, ${manual.status.replace(/_/g, ' ').toLowerCase()}).`
-    );
-  }
+  if (manual) return manual;
   if (resolution) {
     return `Reference ${ref} is already used on a pending payment resolution that is waiting for approval.`;
   }

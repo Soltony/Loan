@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import type { PrismaClient } from '@prisma/client';
+import type { RepaymentMethod } from '../repayment-method';
 import { agingBorrowersReport, AGING_SORT_COLUMNS, DEFAULT_AGING_SORT, type BorrowerAgingRow } from './aging-borrowers';
 import { AGING_CLASSES, type AgingClass } from './aging';
 import type { LoanStatusFilter } from './borrowers';
@@ -71,6 +72,8 @@ export interface ExportRequest {
   scope: string[] | null;
   /** Loan status of the loan sheets, when exporting that tab. */
   status: LoanStatusFilter | null;
+  /** Payment method of the repayments sheet, when exporting that tab. */
+  method?: RepaymentMethod;
   /** Class of the borrower aging sheet, when exporting that tab. */
   classification: AgingClass | null;
   /** `sortBy` / `sortDir`, when exporting one tab in its on-screen order. */
@@ -135,7 +138,7 @@ export async function buildReportWorkbook(prisma: PrismaClient, request: ExportR
             (paging) =>
               transactionsReport(
                 prisma,
-                { providerId, period, search, type: 'repayment', scope },
+                { providerId, period, search, type: 'repayment', method: request.method, scope },
                 paging,
                 reportSort(params, TRANSACTION_SORT_COLUMNS, DEFAULT_TRANSACTION_SORT),
               ),
@@ -275,6 +278,7 @@ export async function buildReportWorkbook(prisma: PrismaClient, request: ExportR
       { header: 'Debit Account', value: (r) => r.debitAccount },
       { header: 'Credit Account', value: (r) => r.borrowerAccount || r.creditAccount },
       { header: 'Txn Status', value: (r) => r.transactionStatus },
+      { header: 'Payment Method', value: (r) => r.paymentMethod, width: 26 },
       { header: 'Reference', value: (r) => r.reference },
       { header: 'Product Type', value: (r) => r.productType },
       { header: 'Borrower', value: (r) => r.borrowerId },

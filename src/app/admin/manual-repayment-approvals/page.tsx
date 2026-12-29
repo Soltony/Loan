@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/hooks/use-auth';
 import { useRequirePermission } from '@/hooks/use-require-permission';
-import { canDecideRepayment, canRequestReversal } from '@/lib/manual-repayment-access';
+import { canDecideRepayment, canEnterRepayment, canRequestReversal } from '@/lib/manual-repayment-access';
 import { RepaymentList } from '@/components/admin/manual-repayment/repayment-list';
 
 /**
@@ -20,6 +20,7 @@ export default function ManualRepaymentApprovalsPage() {
 
   const canDecide = canDecideRepayment(currentUser);
   const canReverse = canRequestReversal(currentUser);
+  const canEdit = canEnterRepayment(currentUser);
 
   return (
     <div className="flex-1 space-y-4 p-8 pt-6">
@@ -46,6 +47,7 @@ export default function ManualRepaymentApprovalsPage() {
             currentUserId={currentUser?.id}
             canDecide={canDecide}
             canReverse={canReverse}
+            canEdit={canEdit}
             refreshToken={refreshToken}
             onChanged={() => setRefreshToken((n) => n + 1)}
           />
@@ -60,6 +62,7 @@ export default function ManualRepaymentApprovalsPage() {
             currentUserId={currentUser?.id}
             canDecide={canDecide}
             canReverse={canReverse}
+            canEdit={canEdit}
             refreshToken={refreshToken}
             onChanged={() => setRefreshToken((n) => n + 1)}
           />

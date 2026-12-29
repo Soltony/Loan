@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { emptyPage, reportBorrowerScope, reportContext, serverError } from '@/lib/reports/http';
+import { repaymentMethodFilter } from '@/lib/repayment-method';
 import { reportPaging, reportPeriod, reportProvider, reportSort } from '@/lib/reports/params';
 import {
   DEFAULT_TRANSACTION_SORT,
@@ -31,6 +32,7 @@ export async function GET(req: NextRequest) {
         period: reportPeriod(params),
         search: params.get('search')?.trim() || undefined,
         type: transactionType(params.get('type')),
+        method: repaymentMethodFilter(params.get('method')),
         scope,
       },
       paging,

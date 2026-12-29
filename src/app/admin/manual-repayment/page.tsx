@@ -102,6 +102,7 @@ export default function ManualRepaymentPage() {
               currentUserId={currentUser?.id}
               canDecide={canDecide}
               canReverse={canReverse}
+              canEdit={canEnter}
               refreshToken={refreshToken}
             />
           </TabsContent>

@@ -13,6 +13,7 @@ import {
   startOfWeek,
   startOfYear,
 } from 'date-fns';
+import { repaymentMethodFilter, type RepaymentMethod } from '../../../../lib/repayment-method';
 import { AGING_CLASSES, type AgingClass, type LoanStatus, type SortDir, type TableSort } from '../types';
 
 /**
@@ -110,6 +111,8 @@ export interface ReportFilters {
   status?: LoanStatus;
   /** Aging class of the borrower-level aging table. */
   agingClass?: AgingClass;
+  /** How the repayment was made (Repayments). */
+  method?: RepaymentMethod;
   page: number;
   pageSize: number;
   /** Unset: the report's own order. */
@@ -154,6 +157,7 @@ export function parseFilters(params: URLSearchParams, now: Date = new Date()): R
     search: params.get('q')?.trim() ?? '',
     status: LOAN_STATUSES.find((s) => s.value === params.get('status'))?.value,
     agingClass: AGING_CLASSES.find((c) => c.key === params.get('class'))?.key,
+    method: repaymentMethodFilter(params.get('method')),
     page: positive(params.get('page'), 1),
     pageSize: PAGE_SIZES.includes(pageSize) ? pageSize : DEFAULT_PAGE_SIZE,
     ...(sortBy && (sortDir === 'asc' || sortDir === 'desc') && { sort: { by: sortBy, dir: sortDir as SortDir } }),
@@ -175,6 +179,7 @@ export function filtersQuery(filters: ReportFilters, defaultProvider: string): s
   if (filters.search) params.set('q', filters.search);
   if (filters.status) params.set('status', filters.status);
   if (filters.agingClass) params.set('class', filters.agingClass);
+  if (filters.method) params.set('method', filters.method);
   if (filters.page > 1) params.set('page', String(filters.page));
   if (filters.pageSize !== DEFAULT_PAGE_SIZE) params.set('pageSize', String(filters.pageSize));
   if (filters.sort) params.set('sort', `${filters.sort.by}:${filters.sort.dir}`);

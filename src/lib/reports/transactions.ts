@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { calculateTotalRepayable } from '../loan-calculator';
+import { repaymentMethodLabel, repaymentMethodWhere, type RepaymentMethod } from '../repayment-method';
 import { manualResolutionIds, parseRepaymentReference, referenceFor } from '../repayment-reference';
 import { reconcileRepaymentsForLoans } from '../repayment-reconciliation-data';
 import { borrowerIdentities, phonesMatching } from './borrowers';
@@ -90,6 +91,8 @@ export interface TransactionReportFilter {
   /** Phone, bank account, name, loan id or journal id. */
   search?: string;
   type?: TransactionType | null;
+  /** How the repayment was made; only repayments match. */
+  method?: RepaymentMethod;
   /** Borrowers in the user's branch scope; null = no restriction. */
   scope: string[] | null;
 }
@@ -199,6 +202,8 @@ async function journalConditions(
       );
       break;
   }
+
+  if (filter.method) conditions.push({ payment: { isNot: null } }, repaymentMethodWhere(filter.method));
 
   if (filter.search) {
     // loan.borrowerId is the borrower's phone number; account numbers and
@@ -585,6 +590,7 @@ export async function transactionsReport(
       creditAccount: creditAccounts.join(', '),
       transactionStatus,
       reference,
+      paymentMethod: je.payment ? repaymentMethodLabel(je.description) : null,
       productType: loan?.product?.name || null,
       borrowerId: loan?.borrowerId || null,
       borrowerAccount,

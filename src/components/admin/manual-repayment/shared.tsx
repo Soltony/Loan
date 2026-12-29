@@ -2,12 +2,13 @@
 
 import { Badge } from '@/components/ui/badge';
 import {
+  EDITABLE_STATUSES,
   MANUAL_REPAYMENT_STATUS_LABELS,
   PAYMENT_SOURCE_LABELS,
   type ManualRepaymentStatus,
   type PaymentSource,
 } from '@/lib/manual-repayment';
-import type { OutstandingBreakdown } from './types';
+import type { ManualRepaymentRow, OutstandingBreakdown } from './types';
 
 const STATUS_CLASSES: Record<string, string> = {
   PENDING_APPROVAL: 'bg-amber-500 text-white hover:bg-amber-500/90',
@@ -31,6 +32,10 @@ const birrFormat = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
+
+/** Whether the user may correct the repayment: their own, while nothing is on the loan yet. */
+export const isEditableBy = (repayment: ManualRepaymentRow, userId: string | undefined) =>
+  !!userId && repayment.maker?.id === userId && EDITABLE_STATUSES.includes(repayment.status);
 
 export function money(amount: number | null | undefined) {
   return birrFormat.format(Number(amount ?? 0));

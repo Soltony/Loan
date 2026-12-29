@@ -48,6 +48,8 @@ export interface TransactionReportRow {
   creditAccount: string;
   transactionStatus: string;
   reference: string;
+  /** How a repayment was made; null on a disbursement. */
+  paymentMethod: string | null;
   productType: string | null;
   borrowerId: string | null;
   borrowerAccount: string | null;

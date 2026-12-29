@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
-import { FileDown, FileText, Loader2 } from 'lucide-react';
+import { FileDown, FileText, Loader2, Pencil } from 'lucide-react';
 import {
   Card,
   CardContent,
@@ -30,7 +30,7 @@ import {
   type ManualRepaymentStatus,
 } from '@/lib/manual-repayment';
 import { RepaymentDetailDialog } from './repayment-detail-dialog';
-import { StatusBadge, dateOnly, dateTime, money, sourceLabel } from './shared';
+import { StatusBadge, dateOnly, dateTime, isEditableBy, money, sourceLabel } from './shared';
 import type { ManualRepaymentListResponse, ManualRepaymentRow } from './types';
 
 const PAGE_SIZE = 20;
@@ -45,6 +45,7 @@ export function RepaymentList({
   currentUserId,
   canDecide,
   canReverse,
+  canEdit,
   refreshToken = 0,
   onChanged,
 }: {
@@ -56,6 +57,8 @@ export function RepaymentList({
   currentUserId: string | undefined;
   canDecide: boolean;
   canReverse: boolean;
+  /** May record repayments, so may correct their own. */
+  canEdit: boolean;
   refreshToken?: number;
   onChanged?: () => void;
 }) {
@@ -72,7 +75,7 @@ export function RepaymentList({
   const [data, setData] = useState<ManualRepaymentListResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [opened, setOpened] = useState<{ id: string; edit: boolean } | null>(null);
   const [localRefresh, setLocalRefresh] = useState(0);
   const [loadError, setLoadError] = useState<unknown>(null);
 
@@ -276,9 +279,17 @@ export function RepaymentList({
       header: <span className="sr-only">Open</span>,
       align: 'right',
       cell: (r) => (
-        <Button variant="ghost" size="sm" onClick={() => setOpenId(r.id)}>
-          View
-        </Button>
+        <div className="flex justify-end gap-1">
+          {canEdit && isEditableBy(r, currentUserId) && (
+            <Button variant="outline" size="sm" onClick={() => setOpened({ id: r.id, edit: true })}>
+              <Pencil className="mr-1.5 h-3.5 w-3.5" />
+              Edit
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={() => setOpened({ id: r.id, edit: false })}>
+            View
+          </Button>
+        </div>
       ),
     },
   ];
@@ -415,7 +426,7 @@ export function RepaymentList({
             error={loadError}
             onRetry={() => setLocalRefresh((n) => n + 1)}
             emptyMessage={emptyMessage}
-            onRowClick={(r) => setOpenId(r.id)}
+            onRowClick={(r) => setOpened({ id: r.id, edit: false })}
             paging={{
               page,
               pageSize,
@@ -433,13 +444,15 @@ export function RepaymentList({
       </Card>
 
       <RepaymentDetailDialog
-        repaymentId={openId}
-        open={!!openId}
-        onOpenChange={(v) => !v && setOpenId(null)}
+        repaymentId={opened?.id ?? null}
+        open={!!opened}
+        startInEdit={opened?.edit}
+        onOpenChange={(v) => !v && setOpened(null)}
         onChanged={handleChanged}
         currentUserId={currentUserId}
         canDecide={canDecide}
         canReverse={canReverse}
+        canEdit={canEdit}
       />
     </>
   );

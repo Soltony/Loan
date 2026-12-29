@@ -17,6 +17,7 @@ import { syncCbsDeletionForBorrower } from "@/actions/cbs-npl";
 import { isSafeOnlyProductUpdate } from "@/lib/loan-product-changes";
 import { deleteEligibilityList } from "@/lib/eligibility-list";
 import { normalizeFtReference } from "@/lib/repayment-reference";
+import { findManualRepaymentConflict } from "@/lib/manual-repayment-reference";
 import {
   applyStatementParameterChange,
   checkStatementParameterChange,
@@ -1916,6 +1917,15 @@ export async function POST(req: NextRequest) {
         );
         if (!checked.ok) {
           return NextResponse.json({ error: checked.error }, { status: 409 });
+        }
+      }
+
+      // The FT may have been posted as a manual repayment since the resolution was requested.
+      if (change.entityType === "PendingPaymentResolve") {
+        const ft = normalizeFtReference(JSON.parse(change.payload)?.created?.ftReference);
+        const conflict = ft && (await findManualRepaymentConflict(prisma, ft, { postedOnly: true }));
+        if (conflict) {
+          return NextResponse.json({ error: `${conflict} Reject this request.` }, { status: 409 });
         }
       }
 

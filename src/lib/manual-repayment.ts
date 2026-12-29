@@ -42,6 +42,9 @@ export const MANUAL_REPAYMENT_STATUS_LABELS: Record<ManualRepaymentStatus, strin
   REVERSED: 'Reversed',
 };
 
+/** Statuses the Maker may still correct and send for approval again; nothing is on the loan yet. */
+export const EDITABLE_STATUSES: readonly string[] = ['PENDING_APPROVAL', 'REJECTED'];
+
 /** The buckets a repayment settles, in the order the rest of the portal derives them. */
 export const ALLOCATION_BUCKETS = ['PENALTY', 'SERVICE_FEE', 'INTEREST', 'TAX', 'PRINCIPAL'] as const;
 export type AllocationBucket = (typeof ALLOCATION_BUCKETS)[number];

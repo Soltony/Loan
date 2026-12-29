@@ -25,8 +25,11 @@ function fakeDb(rows: {
     nplCreditNotification: { findFirst: vi.fn(async () => rows.npl ?? null) },
   };
 }
-const check = (db: ReturnType<typeof fakeDb>, reference = FT, approvingId?: string) =>
-  findReferenceConflict(db as never, reference, approvingId);
+const check = (
+  db: ReturnType<typeof fakeDb>,
+  reference = FT,
+  options?: Parameters<typeof findReferenceConflict>[2],
+) => findReferenceConflict(db as never, reference, options);
 
 describe('findReferenceConflict', () => {
   test('an unused reference is free', async () => {
@@ -34,7 +37,7 @@ describe('findReferenceConflict', () => {
   });
 
   test.each([
-    ['another manual repayment', { manual: { paymentSource: 'CASH', status: 'APPROVED' } }, 'another repayment (Cash, approved)'],
+    ['another manual repayment', { manual: { paymentSource: 'CASH', status: 'APPROVED' } }, 'already used on a manual repayment (Cash, approved)'],
     ['a posted Super App payment', { superApp: { txnRef: 'tx-1' }, pendingPayments: { 'tx-1': 'COMPLETED' } }, 'already used on a Super App payment'],
     ['a Super App payment whose TxRef was replaced on resolution', { superApp: { txnRef: 'tx-1' } }, 'already used on a Super App payment'],
     ['a resolved pending payment', { pendingPayments: { [FT]: 'COMPLETED' } }, 'already used on a resolved pending payment'],
@@ -62,7 +65,7 @@ describe('findReferenceConflict', () => {
 
   test('on approval, ignores the entry itself and entries still waiting', async () => {
     const db = fakeDb();
-    await check(db, FT, 'me');
+    await check(db, FT, { excludeId: 'me', postedOnly: true });
     expect(db.manualRepayment.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { referenceNumber: FT, id: { not: 'me' }, status: { in: ['APPROVED', 'PENDING_REVERSAL'] } },

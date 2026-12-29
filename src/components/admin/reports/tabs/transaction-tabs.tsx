@@ -4,6 +4,7 @@ import { useReportQuery } from '../hooks/use-report-query';
 import { BorrowerCell, DataTable, type DataTableColumn, formatDay, IdCell, LoanStatusBadge, Money, sumOf, totalsLabel, TxnStatusBadge } from '../../data-table';
 import { reportQuery, reportUrl } from '../lib/report-filters';
 import type { ReportPage, TableSort, TransactionReportRow } from '../types';
+import { PaymentMethodFilter } from './status-filters';
 import { tabPaging, tabSort, type ReportTabProps } from './tab-props';
 
 /** The transactions report's own order. */
@@ -13,7 +14,7 @@ const cbsCredit = (r: TransactionReportRow) => r.cbsCreditAmount ?? 0;
 
 function useTransactions({ filters }: ReportTabProps, type: 'disbursement' | 'repayment') {
   return useReportQuery<ReportPage<TransactionReportRow>>(
-    reportUrl('/api/reports/transactions', reportQuery(filters, { type })),
+    reportUrl('/api/reports/transactions', reportQuery(filters, { type, method: type === 'repayment' ? filters.method : undefined })),
   );
 }
 
@@ -148,6 +149,7 @@ export function RepaymentsTab(props: ReportTabProps) {
       className: 'font-mono text-xs',
     },
     { id: 'txnStatus', header: 'Txn Status', cell: (r) => <TxnStatusBadge status={r.transactionStatus} /> },
+    { id: 'method', header: 'Payment Method', cell: (r) => r.paymentMethod, className: 'whitespace-nowrap' },
     { id: 'reference', header: 'Reference', cell: (r) => r.reference, className: 'font-mono text-xs' },
     { id: 'product', header: 'Product Type', cell: (r) => r.productType },
     {
@@ -216,7 +218,10 @@ export function RepaymentsTab(props: ReportTabProps) {
       {...tabSort(props, TRANSACTIONS_ORDER)}
       paging={tabPaging(result.data, props)}
       footerLabel={totalsLabel(result.data)}
-      emptyMessage="No repayments in this period."
+      emptyMessage={
+        props.filters.method ? 'No repayments with this payment method in this period.' : 'No repayments in this period.'
+      }
+      toolbar={<PaymentMethodFilter value={props.filters.method} onChange={(method) => props.update({ method })} />}
     />
   );
 }
