@@ -30,6 +30,7 @@ import {
 } from '@/lib/manual-repayment';
 import { postManualRepayment } from '@/lib/manual-repayment-posting';
 import { canDecideRepayment, requestActorContext } from '@/lib/manual-repayment-access';
+import { findReferenceConflict } from '@/lib/manual-repayment-reference';
 
 const decisionSchema = z
   .object({
@@ -179,6 +180,12 @@ async function approve(repayment: Repayment, user: Actor, ctx: RequestContext) {
       },
       { status: 409 },
     );
+  }
+
+  // The same transfer may have reached the portal through another channel since entry.
+  const referenceConflict = await findReferenceConflict(prisma, repayment.referenceNumber, repayment.id);
+  if (referenceConflict) {
+    return NextResponse.json({ error: `${referenceConflict} Reject the entry.` }, { status: 409 });
   }
 
   const posted = await prisma.$transaction(async (tx) => {

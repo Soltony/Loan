@@ -21,14 +21,13 @@ import {
   MANUAL_REPAYMENT_STATUSES,
   MAX_ATTACHMENT_BYTES,
   PAYMENT_SOURCES,
-  PAYMENT_SOURCE_LABELS,
   activeReferenceKey,
   getManualRepaymentPolicy,
   loanBalanceSnapshot,
   normalizeReference,
   validateRepaymentEntry,
-  type PaymentSource,
 } from '@/lib/manual-repayment';
+import { LIVE_STATUSES, findReferenceConflict } from '@/lib/manual-repayment-reference';
 import {
   MANUAL_REPAYMENT_INCLUDE,
   emptyStatusSummary,
@@ -41,9 +40,6 @@ import {
 } from '@/lib/manual-repayment-access';
 
 const DEFAULT_PAGE_SIZE = 20;
-
-/** Statuses that still hold a claim on their reference number. */
-const LIVE_STATUSES = ['PENDING_APPROVAL', 'APPROVED', 'PENDING_REVERSAL'];
 
 const entrySchema = z.object({
   loanId: z.string().min(1),
@@ -223,23 +219,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: errors[0], errors, warnings }, { status: 400 });
     }
 
-    // A reference is used once, whichever loan or payment source it was recorded under.
-    const referenceInUse = await prisma.manualRepayment.findFirst({
-      where: { referenceNumber, status: { in: LIVE_STATUSES } },
-      select: { paymentSource: true, status: true },
-    });
-    if (referenceInUse) {
-      const source =
-        PAYMENT_SOURCE_LABELS[referenceInUse.paymentSource as PaymentSource] ??
-        referenceInUse.paymentSource;
-      return NextResponse.json(
-        {
-          error:
-            `Reference ${referenceNumber} is already used on another repayment ` +
-            `(${source}, ${referenceInUse.status.replace(/_/g, ' ').toLowerCase()}).`,
-        },
-        { status: 409 },
-      );
+    // A reference is used once, whichever loan, payment source or channel recorded it.
+    const referenceConflict = await findReferenceConflict(prisma, referenceNumber);
+    if (referenceConflict) {
+      return NextResponse.json({ error: referenceConflict }, { status: 409 });
     }
 
     // Duplicate payment: the same amount, on the same day, through the same source,
