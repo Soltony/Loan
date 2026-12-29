@@ -10,6 +10,8 @@ import { DEFAULT_POLICY } from '@/lib/manual-repayment';
 import {
   canDecideRepayment,
   canEnterRepayment,
+  canOpenPolicyTab,
+  canOpenReportTab,
   canRequestReversal,
 } from '@/lib/manual-repayment-access';
 import { PolicyCard } from '@/components/admin/manual-repayment/policy-card';
@@ -18,9 +20,8 @@ import { RepaymentList } from '@/components/admin/manual-repayment/repayment-lis
 import type { Policy } from '@/components/admin/manual-repayment/types';
 
 /**
- * Manual Repayment module (BRD 3.2). The Maker records repayments here; everyone
- * with read access — makers, checkers, auditors — gets the repayment report and,
- * for a System Admin, the policy.
+ * Manual Repayment module (BRD 3.2). Each tab — record, report, policy — is granted
+ * to a role on its own, so a user only sees the ones their role opens.
  */
 export default function ManualRepaymentPage() {
   useRequirePermission(['manual-repayment', 'repayment-approvals']);
@@ -53,11 +54,15 @@ export default function ManualRepaymentPage() {
     }
   }, [toast]);
 
-  useEffect(() => {
-    void loadPolicy();
-  }, [loadPolicy]);
-
   const canEnter = canEnterRepayment(currentUser);
+  const showReport = canOpenReportTab(currentUser);
+  const showPolicy = canOpenPolicyTab(currentUser);
+  const needsPolicy = canEnter || showPolicy;
+
+  useEffect(() => {
+    if (needsPolicy) void loadPolicy();
+  }, [loadPolicy, needsPolicy]);
+
   const canDecide = canDecideRepayment(currentUser);
   const canReverse = canRequestReversal(currentUser);
 
@@ -71,11 +76,11 @@ export default function ManualRepaymentPage() {
         </p>
       </div>
 
-      <Tabs defaultValue={canEnter ? 'record' : 'report'}>
+      <Tabs defaultValue={canEnter ? 'record' : showReport ? 'report' : 'policy'}>
         <TabsList>
           {canEnter && <TabsTrigger value="record">Record repayment</TabsTrigger>}
-          <TabsTrigger value="report">Repayment report</TabsTrigger>
-          <TabsTrigger value="policy">Policy</TabsTrigger>
+          {showReport && <TabsTrigger value="report">Repayment report</TabsTrigger>}
+          {showPolicy && <TabsTrigger value="policy">Policy</TabsTrigger>}
         </TabsList>
 
         {canEnter && (
@@ -88,25 +93,29 @@ export default function ManualRepaymentPage() {
           </TabsContent>
         )}
 
-        <TabsContent value="report" className="mt-4 space-y-4">
-          <RepaymentList
-            title="Manual repayments"
-            description="Every manual repayment by date, payment method, user and status (BRD 3.9)."
-            emptyMessage="No manual repayments match these filters."
-            currentUserId={currentUser?.id}
-            canDecide={canDecide}
-            canReverse={canReverse}
-            refreshToken={refreshToken}
-          />
-        </TabsContent>
+        {showReport && (
+          <TabsContent value="report" className="mt-4 space-y-4">
+            <RepaymentList
+              title="Manual repayments"
+              description="Every manual repayment by date, payment method, user and status (BRD 3.9)."
+              emptyMessage="No manual repayments match these filters."
+              currentUserId={currentUser?.id}
+              canDecide={canDecide}
+              canReverse={canReverse}
+              refreshToken={refreshToken}
+            />
+          </TabsContent>
+        )}
 
-        <TabsContent value="policy" className="mt-4">
-          {isLoadingPolicy || !policy ? (
-            <Loading />
-          ) : (
-            <PolicyCard policy={policy} canEdit={canEditPolicy} onSaved={setPolicy} />
-          )}
-        </TabsContent>
+        {showPolicy && (
+          <TabsContent value="policy" className="mt-4">
+            {isLoadingPolicy || !policy ? (
+              <Loading />
+            ) : (
+              <PolicyCard policy={policy} canEdit={canEditPolicy} onSaved={setPolicy} />
+            )}
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

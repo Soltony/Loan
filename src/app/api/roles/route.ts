@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { createAuditLog } from '@/lib/audit-log';
 import { getUserFromSession } from '@/lib/user';
 import { revokeAllUserSessions } from '@/lib/session';
+import { normalizeRepaymentPermissions } from '@/lib/manual-repayment-access';
 
 const permissionsSchema = z.record(z.string(), z.object({
   create: z.boolean(),
@@ -17,7 +18,8 @@ const permissionsSchema = z.record(z.string(), z.object({
 
 const roleSchema = z.object({
   name: z.string().min(1, 'Role name is required'),
-  permissions: permissionsSchema,
+  // Manual Repayment is granted per tab; the page's own key always follows its tabs.
+  permissions: permissionsSchema.transform(normalizeRepaymentPermissions),
 });
 
 type PermissionMap = Record<string, Record<string, boolean>>;
@@ -83,9 +85,10 @@ export async function POST(req: NextRequest) {
         
         // Vertical Escalation Prevention: Non-super admins cannot create roles with more permissions than they have.
         if (user.role !== 'Super Admin') {
+            const own = normalizeRepaymentPermissions(user.permissions);
             for (const module in permissions) {
                 for (const action in permissions[module]) {
-                    if (permissions[module][action as keyof typeof permissions[module]] && !user.permissions[module]?.[action as keyof typeof permissions[module]]) {
+                    if (permissions[module][action as keyof typeof permissions[module]] && !own[module]?.[action as keyof typeof permissions[module]]) {
                         return NextResponse.json({ error: `You cannot grant permission for an action you do not have: ${module}.${action}`}, { status: 403 });
                     }
                 }
@@ -132,9 +135,10 @@ export async function PUT(req: NextRequest) {
 
         // Vertical Escalation Prevention: Non-super admins cannot grant more permissions than they have
         if (user.role !== 'Super Admin') {
+            const own = normalizeRepaymentPermissions(user.permissions);
             for (const module in permissions) {
                 for (const action in permissions[module]) {
-                    if (permissions[module][action as keyof typeof permissions[module]] && !user.permissions[module]?.[action as keyof typeof permissions[module]]) {
+                    if (permissions[module][action as keyof typeof permissions[module]] && !own[module]?.[action as keyof typeof permissions[module]]) {
                         return NextResponse.json({ error: `You cannot grant permission for an action you do not have: ${module}.${action}`}, { status: 403 });
                     }
                 }

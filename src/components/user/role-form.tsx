@@ -17,6 +17,11 @@ import {
 import type { Role, Permissions } from "@/lib/types";
 import { produce } from "immer";
 import { allMenuItems, menuPermissionKey, permissionModuleLabel } from "@/lib/menu-items";
+import {
+  MAKER_MODULE,
+  REPAYMENT_TABS,
+  repaymentTabPermissions,
+} from "@/lib/manual-repayment-access";
 
 const PERMISSION_MODULES: (keyof Permissions)[] = allMenuItems
   .map(
@@ -30,8 +35,32 @@ const PERMISSION_ACTIONS: (keyof Permissions[keyof Permissions])[] = [
   "delete",
 ];
 
-const initialPermissions = PERMISSION_MODULES.reduce((acc, module) => {
-  acc[module] = { create: false, read: false, update: false, delete: false };
+type PermissionAction = keyof Permissions[keyof Permissions];
+
+/** One row of the matrix. A row with `tabs` is granted through the tab rows under it. */
+type PermissionRow = {
+  key: string;
+  label: string;
+  actions: PermissionAction[];
+  hint?: string;
+  isTab?: boolean;
+  tabs?: PermissionRow[];
+};
+
+const REPAYMENT_TAB_ROWS: PermissionRow[] = REPAYMENT_TABS.map((tab) => ({ ...tab, isTab: true }));
+
+const PERMISSION_ROWS: PermissionRow[] = PERMISSION_MODULES.flatMap((module) => {
+  const key = String(module);
+  const label = permissionModuleLabel(key);
+  if (key !== MAKER_MODULE) return [{ key, label, actions: PERMISSION_ACTIONS }];
+  return [
+    { key, label, actions: [], hint: "Choose the tabs this role can open.", tabs: REPAYMENT_TAB_ROWS },
+    ...REPAYMENT_TAB_ROWS,
+  ];
+});
+
+const initialPermissions = PERMISSION_ROWS.reduce((acc, { key }) => {
+  acc[key] = { create: false, read: false, update: false, delete: false };
   return acc;
 }, {} as Permissions);
 
@@ -60,13 +89,14 @@ export function RoleForm({
     if (role) {
       setRoleName(role.name);
       // Deep merge existing permissions with the full structure to handle new modules
+      const stored: Permissions = {
+        ...role.permissions,
+        ...repaymentTabPermissions(role.permissions),
+      };
       const mergedPermissions = produce(initialPermissions, (draft) => {
-        for (const module in role.permissions) {
-          if (draft[module as keyof Permissions]) {
-            Object.assign(
-              draft[module as keyof Permissions],
-              role.permissions[module as keyof Permissions]
-            );
+        for (const module in stored) {
+          if (draft[module]) {
+            Object.assign(draft[module], stored[module]);
           }
         }
       });
@@ -88,23 +118,18 @@ export function RoleForm({
     );
   };
 
-  const handleSelectAll = (module: keyof Permissions) => {
-    const allChecked = PERMISSION_ACTIONS.every(
-      (action) => permissions[module]?.[action]
+  const isFullyGranted = (row: PermissionRow) =>
+    (row.tabs ?? [row]).every(({ key, actions }) =>
+      actions.every((action) => permissions[key]?.[action])
     );
+
+  const handleSelectAll = (row: PermissionRow) => {
+    const next = !isFullyGranted(row);
     setPermissions(
       produce((draft) => {
-        PERMISSION_ACTIONS.forEach((action) => {
-          if (!draft[module]) {
-            draft[module] = {
-              create: false,
-              read: false,
-              update: false,
-              delete: false,
-            };
-          }
-          draft[module][action] = !allChecked;
-        });
+        for (const { key, actions } of row.tabs ?? [row]) {
+          for (const action of actions) draft[key][action] = next;
+        }
       })
     );
   };
@@ -144,27 +169,30 @@ export function RoleForm({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {PERMISSION_MODULES.map((module) => (
-                <TableRow key={module}>
-                  <TableCell className="font-medium capitalize">
-                    {permissionModuleLabel(String(module))}
+              {PERMISSION_ROWS.map((row) => (
+                <TableRow key={row.key}>
+                  <TableCell className={row.isTab ? "pl-10" : "font-medium"}>
+                    <span className={row.isTab ? undefined : "capitalize"}>{row.label}</span>
+                    {row.hint && (
+                      <p className="text-xs font-normal text-muted-foreground">{row.hint}</p>
+                    )}
                   </TableCell>
                   {PERMISSION_ACTIONS.map((action) => (
                     <TableCell key={action} className="text-center">
-                      <Checkbox
-                        checked={permissions[module]?.[action] || false}
-                        onCheckedChange={() =>
-                          handlePermissionChange(module, action)
-                        }
-                      />
+                      {row.actions.includes(action) && (
+                        <Checkbox
+                          aria-label={`${row.label}: ${action}`}
+                          checked={permissions[row.key]?.[action] || false}
+                          onCheckedChange={() => handlePermissionChange(row.key, action)}
+                        />
+                      )}
                     </TableCell>
                   ))}
                   <TableCell className="text-center">
                     <Checkbox
-                      checked={PERMISSION_ACTIONS.every(
-                        (action) => permissions[module]?.[action]
-                      )}
-                      onCheckedChange={() => handleSelectAll(module)}
+                      aria-label={`${row.label}: select all`}
+                      checked={isFullyGranted(row)}
+                      onCheckedChange={() => handleSelectAll(row)}
                     />
                   </TableCell>
                 </TableRow>

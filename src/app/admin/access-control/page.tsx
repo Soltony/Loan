@@ -24,6 +24,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { allMenuItems, menuPermissionKey, permissionModuleLabel } from '@/lib/menu-items';
+import { MAKER_MODULE, REPAYMENT_TABS, repaymentTabPermissions } from '@/lib/manual-repayment-access';
 
 const PERMISSION_MODULES = allMenuItems.map(item => menuPermissionKey(item)).concat(['products']);
 const ITEMS_PER_PAGE = 10;
@@ -398,6 +399,18 @@ function RolesTab() {
                 header: <span className="capitalize">{permissionModuleLabel(module)}</span>,
                 align: 'center',
                 cell: (role) => {
+                    if (module === MAKER_MODULE) {
+                        const tabs = repaymentTabPermissions(role.permissions);
+                        return (
+                            <div className="flex flex-col items-center whitespace-nowrap text-xs">
+                                {REPAYMENT_TABS.map((tab) => (
+                                    <span key={tab.key} className={cn(tab.actions.some((action) => tabs[tab.key][action]) ? 'text-green-500' : 'text-muted-foreground/30')}>
+                                        {tab.label}
+                                    </span>
+                                ))}
+                            </div>
+                        );
+                    }
                     const access = (role.permissions as Permissions)[module.toLowerCase()];
                     return (
                         <div className="flex justify-center items-center space-x-2">

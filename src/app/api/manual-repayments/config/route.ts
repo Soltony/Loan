@@ -1,7 +1,7 @@
 /**
- * GET  /api/manual-repayments/config — the module's policy, readable by anyone who
- *                                      can use the module (the entry form needs the
- *                                      limit and the overpayment rule).
+ * GET  /api/manual-repayments/config — the module's policy, readable by anyone with the
+ *                                      Policy tab or the Record tab (the entry form
+ *                                      needs the limit and the overpayment rule).
  * PUT  /api/manual-repayments/config — System Admin changes the policy (BRD 3.7).
  */
 
@@ -19,7 +19,7 @@ import {
 import {
   canConfigureModule,
   canEnterRepayment,
-  canViewRepayments,
+  canOpenPolicyTab,
   requestActorContext,
 } from '@/lib/manual-repayment-access';
 
@@ -38,7 +38,7 @@ const configSchema = z.object({
 
 export async function GET() {
   const user = await getUserFromSession();
-  if (!user || (!canViewRepayments(user) && !canEnterRepayment(user))) {
+  if (!user || (!canOpenPolicyTab(user) && !canEnterRepayment(user))) {
     return NextResponse.json({ error: 'Not authorized' }, { status: 403 });
   }
 
