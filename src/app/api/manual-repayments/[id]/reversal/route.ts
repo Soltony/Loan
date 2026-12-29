@@ -134,11 +134,7 @@ export async function POST(req: NextRequest, { params }: { params: any }) {
             reversedById: user.id,
             reversedAt: new Date(),
             // The reversed slip's reference is freed so a corrected entry can use it.
-            referenceKey: retiredReferenceKey(
-              repayment.paymentSource,
-              repayment.referenceNumber,
-              repayment.id,
-            ),
+            referenceKey: retiredReferenceKey(repayment.referenceNumber, repayment.id),
           },
         });
         if (claimed.count !== 1) throw new AlreadyReversedError();

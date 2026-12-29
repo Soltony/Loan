@@ -120,20 +120,16 @@ describe('validateRepaymentEntry', () => {
 describe('reference numbers', () => {
   test('normalises case and spacing so "ft 123" collides with "FT123"', () => {
     expect(normalizeReference(' ft 123 ')).toBe('FT123');
-    expect(activeReferenceKey('CASH', ' rcpt-1 ')).toBe(activeReferenceKey('CASH', 'RCPT-1'));
-  });
-
-  test('the same reference under two sources does not collide (BRD 3.5)', () => {
-    expect(activeReferenceKey('CASH', 'R-1')).not.toBe(activeReferenceKey('CHEQUE', 'R-1'));
+    expect(activeReferenceKey(' rcpt-1 ')).toBe(activeReferenceKey('RCPT-1'));
   });
 
   test('a retired key frees the reference for re-entry after a rejection', () => {
-    const active = activeReferenceKey('CASH', 'R-1');
-    const retired = retiredReferenceKey('CASH', 'R-1', 'cmr123');
+    const active = activeReferenceKey('R-1');
+    const retired = retiredReferenceKey('R-1', 'cmr123');
     expect(retired).not.toBe(active);
     expect(retired.startsWith(active)).toBe(true);
     // Two rejected rows carrying the same reference still do not collide.
-    expect(retired).not.toBe(retiredReferenceKey('CASH', 'R-1', 'cmr456'));
+    expect(retired).not.toBe(retiredReferenceKey('R-1', 'cmr456'));
   });
 });
 

@@ -21,11 +21,13 @@ import {
   MANUAL_REPAYMENT_STATUSES,
   MAX_ATTACHMENT_BYTES,
   PAYMENT_SOURCES,
+  PAYMENT_SOURCE_LABELS,
   activeReferenceKey,
   getManualRepaymentPolicy,
   loanBalanceSnapshot,
   normalizeReference,
   validateRepaymentEntry,
+  type PaymentSource,
 } from '@/lib/manual-repayment';
 import {
   MANUAL_REPAYMENT_INCLUDE,
@@ -221,6 +223,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: errors[0], errors, warnings }, { status: 400 });
     }
 
+    // A reference is used once, whichever loan or payment source it was recorded under.
+    const referenceInUse = await prisma.manualRepayment.findFirst({
+      where: { referenceNumber, status: { in: LIVE_STATUSES } },
+      select: { paymentSource: true, status: true },
+    });
+    if (referenceInUse) {
+      const source =
+        PAYMENT_SOURCE_LABELS[referenceInUse.paymentSource as PaymentSource] ??
+        referenceInUse.paymentSource;
+      return NextResponse.json(
+        {
+          error:
+            `Reference ${referenceNumber} is already used on another repayment ` +
+            `(${source}, ${referenceInUse.status.replace(/_/g, ' ').toLowerCase()}).`,
+        },
+        { status: 409 },
+      );
+    }
+
     // Duplicate payment: the same amount, on the same day, through the same source,
     // against the same loan — a re-submitted form rather than a second repayment.
     const duplicate = await prisma.manualRepayment.findFirst({
@@ -252,7 +273,7 @@ export async function POST(req: NextRequest) {
         amount: body.amount,
         paymentSource: body.paymentSource,
         referenceNumber,
-        referenceKey: activeReferenceKey(body.paymentSource, referenceNumber),
+        referenceKey: activeReferenceKey(referenceNumber),
         paymentDate,
         remarks: body.remarks?.trim() || null,
         attachmentName: body.attachment?.name ?? null,
@@ -298,7 +319,7 @@ export async function POST(req: NextRequest) {
     if (error instanceof ZodError) return validationErrorResponse(error);
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       return NextResponse.json(
-        { error: 'This reference number has already been used for this payment source.' },
+        { error: 'This reference number is already used on another repayment.' },
         { status: 409 },
       );
     }

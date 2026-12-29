@@ -107,11 +107,7 @@ async function reject(
       checkerIp: ctx.ipAddress,
       decidedAt: new Date(),
       rejectionReason,
-      referenceKey: retiredReferenceKey(
-        repayment.paymentSource,
-        repayment.referenceNumber,
-        repayment.id,
-      ),
+      referenceKey: retiredReferenceKey(repayment.referenceNumber, repayment.id),
     },
   });
   if (count !== 1) {

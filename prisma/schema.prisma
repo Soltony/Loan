@@ -1073,9 +1073,10 @@ model ManualRepayment {
   amount          Float
   paymentSource   String // CASH, BANK_TRANSFER, CHEQUE, OTHER_CHANNEL
   referenceNumber String
-  /// DB-enforced "one reference per payment source" (BRD 3.5). Active rows are keyed
-  /// "<source>|<reference>"; a rejected or reversed row is re-keyed with its own id
-  /// appended so the branch can re-submit the same genuine bank reference.
+  /// DB-enforced "a reference is used once", across payment sources. Active rows are
+  /// keyed by the reference (older ones "<source>|<reference>"); a rejected or reversed
+  /// row is re-keyed with its own id appended so the branch can re-submit the same
+  /// genuine bank reference.
   referenceKey    String   @unique
   paymentDate     DateTime
   remarks         String?  @db.NVarChar(Max)

@@ -163,19 +163,22 @@ export async function getManualRepaymentPolicy(
 // --------------------------------------
 
 /**
- * The unique key behind "a reference number is unique within each payment source".
+ * The unique key behind "a reference number is used once", whatever the payment source.
  *
- * Live rows (pending, posted, awaiting reversal) key on source + reference, so a
- * second entry of the same slip collides at the database. A rejected or reversed
- * row is re-keyed with its own id appended: the money never reached the loan, and
- * the branch must be able to re-submit the same genuine bank reference.
+ * Live rows (pending, posted, awaiting reversal) key on the reference, so a second
+ * entry of the same slip collides at the database. A rejected or reversed row is
+ * re-keyed with its own id appended: the money never reached the loan, and the
+ * branch must be able to re-submit the same genuine bank reference.
+ *
+ * Rows recorded while references were unique per source still hold a
+ * "<source>|<reference>" key, so entry also looks the reference number itself up.
  */
-export function activeReferenceKey(paymentSource: string, referenceNumber: string) {
-  return `${paymentSource.toUpperCase()}|${normalizeReference(referenceNumber)}`;
+export function activeReferenceKey(referenceNumber: string) {
+  return normalizeReference(referenceNumber);
 }
 
-export function retiredReferenceKey(paymentSource: string, referenceNumber: string, id: string) {
-  return `${activeReferenceKey(paymentSource, referenceNumber)}|${id}`;
+export function retiredReferenceKey(referenceNumber: string, id: string) {
+  return `${activeReferenceKey(referenceNumber)}|${id}`;
 }
 
 /** References are compared case- and whitespace-insensitively; "ft 123" is "FT123". */

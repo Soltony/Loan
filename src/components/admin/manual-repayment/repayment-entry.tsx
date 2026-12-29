@@ -271,7 +271,7 @@ export function RepaymentEntry({ policy, onSubmitted }: { policy: Policy; onSubm
                   placeholder="e.g. FT26198YH98D or the cheque number"
                 />
                 <p className="text-xs text-muted-foreground">
-                  Must be unique for {PAYMENT_SOURCE_LABELS[paymentSource]}.
+                  Must be unique. A reference already used on another repayment is refused.
                 </p>
               </div>
 
