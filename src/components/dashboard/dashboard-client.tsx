@@ -23,7 +23,7 @@ import {
 import { cn } from "@/lib/utils";
 import { ProductCard } from "@/components/loan/product-card";
 import { RepaymentDialog } from "@/components/loan/repayment-dialog";
-import { checkLoanEligibility } from "@/actions/eligibility";
+import { checkMyLoanEligibility } from "@/actions/my-loan-limit";
 import { useToast } from "@/hooks/use-toast";
 import AccountSelector from "@/components/loan/account-selector";
 import { Checkbox } from "../ui/checkbox";
@@ -34,7 +34,6 @@ import { Amount, BrandButton, Panel, SectionTitle } from "@/components/miniapp/u
 import { usePersistentFlag } from "@/components/miniapp/use-persistent-flag";
 import {
   firstName,
-  formatETB,
   formatMoney,
   titleCaseName,
 } from "@/lib/miniapp/format";
@@ -187,7 +186,7 @@ export function DashboardClient({
 
         for (const product of provider.products) {
           const { isEligible, reason, maxLoanAmount } =
-            await checkLoanEligibility(borrowerId, providerId, product.id);
+            await checkMyLoanEligibility(providerId, product.id);
           newLimits[product.id] = isEligible ? maxLoanAmount : 0;
           newReasons[product.id] = reason;
         }
@@ -477,78 +476,6 @@ export function DashboardClient({
     setIsRepayDialogOpen(true);
   };
 
-  const handleConfirmRepayment = async (amount: number) => {
-    if (!repayingLoanInfo) return;
-    try {
-      const response = await fetch("/api/payments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ loanId: repayingLoanInfo.loan.id, amount }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Failed to process payment.");
-      }
-
-      const updatedLoanData = await response.json();
-
-      const finalLoanObject: LoanDetails = {
-        ...updatedLoanData,
-        providerName: repayingLoanInfo.loan.providerName,
-        productName: repayingLoanInfo.loan.productName,
-        product: repayingLoanInfo.loan.product,
-        provider: repayingLoanInfo.loan.provider,
-        disbursedDate: new Date(updatedLoanData.disbursedDate),
-        dueDate: new Date(updatedLoanData.dueDate),
-        payments: updatedLoanData.payments,
-      };
-
-      setLoanHistory((prevHistory) =>
-        prevHistory.map((l) =>
-          l.id === updatedLoanData.id ? finalLoanObject : l
-        )
-      );
-
-      // Re-check eligibility after repayment
-      if (selectedProviderId) {
-        recalculateEligibility(selectedProviderId);
-      }
-
-      toast({
-        title: "Payment Successful",
-        description: `${formatETB(amount)} has been paid towards your loan.`,
-      });
-
-      try {
-        if (typeof window !== "undefined") {
-          const event = new CustomEvent("payment:completed", {
-            detail: { loanId: updatedLoanData.id },
-          });
-          window.dispatchEvent(event);
-          try {
-            const bc = new BroadcastChannel("payments");
-            bc.postMessage({ loanId: updatedLoanData.id });
-            bc.close();
-          } catch (e) {
-            // BroadcastChannel may not be available in some environments, ignore
-          }
-        }
-      } catch (e) {
-        // ignore
-      }
-    } catch (error: any) {
-      toast({
-        title: "Payment Error",
-        description: error.message,
-        variant: "destructive",
-      });
-    } finally {
-      setIsRepayDialogOpen(false);
-      setRepayingLoanInfo(null);
-    }
-  };
-
   // A new disbursement account was chosen (or an existing one made active).
   const handleAccountSelected = async (acc: {
     accountNumber: string;
@@ -623,24 +550,12 @@ export function DashboardClient({
     };
 
     window.addEventListener("payment:completed", onCustom as EventListener);
-    let bc: BroadcastChannel | null = null;
-    try {
-      bc = new BroadcastChannel("payments");
-      bc.addEventListener("message", onCustom as EventListener);
-    } catch (e) {
-      // ignore if BroadcastChannel not supported
-    }
 
     return () => {
       window.removeEventListener(
         "payment:completed",
         onCustom as EventListener
       );
-      try {
-        bc?.close();
-      } catch (e) {
-        // ignore
-      }
     };
   }, [router, refreshLoanHistory]);
 
@@ -939,7 +854,6 @@ export function DashboardClient({
         <RepaymentDialog
           isOpen={isRepayDialogOpen}
           onClose={() => setIsRepayDialogOpen(false)}
-          onConfirm={handleConfirmRepayment}
           loan={repayingLoanInfo.loan}
           totalBalanceDue={repayingLoanInfo.balanceDue}
           providerColor={selectedProvider?.colorHex}

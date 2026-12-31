@@ -1,6 +1,4 @@
-
-
-'use server';
+// Server code only. Do not add 'use server' here: it would let any browser call these functions.
 
 import { getSession, deleteSession } from './session';
 import prisma from './prisma';

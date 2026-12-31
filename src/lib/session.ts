@@ -1,6 +1,6 @@
 
 
- 'use server';
+// Server code only. Do not add 'use server' here: it would let any browser call these functions, for example to create a login session.
 
 import { SignJWT, jwtVerify } from 'jose';
 import { cookies } from 'next/headers';

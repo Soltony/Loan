@@ -234,7 +234,6 @@ export async function auditExternalApiError(base: ExternalApiAuditBase, error: u
  * @param data - The data for the audit log entry.
  */
 export async function createAuditLog(data: AuditLogData) {
-    'use server';
     await persistAuditRows([toAuditRow(data)]);
 }
 

@@ -7,7 +7,6 @@ import { Check, ChevronRight, Wallet } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { calculateInstallmentDueBreakdown } from '@/lib/loan-calculator';
 import { RepaymentDialog } from '@/components/loan/repayment-dialog';
-import { useToast } from '@/hooks/use-toast';
 import { getAsOfDate } from '@/lib/date-utils';
 import { MiniAppShell } from '@/components/miniapp/shell';
 import { Amount, BrandButton, Panel, ProgressBar, StatusPill, dueTone } from '@/components/miniapp/ui';
@@ -22,7 +21,7 @@ interface HistoryClientProps {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-type RepayInfo = { loan: LoanDetails, balanceDue: number, installmentId?: string };
+type RepayInfo = { loan: LoanDetails, balanceDue: number };
 
 /** What the repay keypad opens with for a loan. */
 function repayInfoFor(loan: LoanDetails, taxConfigs: Tax[]): RepayInfo {
@@ -40,7 +39,7 @@ function repayInfoFor(loan: LoanDetails, taxConfigs: Tax[]): RepayInfo {
       activeInstallment,
       asOfDate: getAsOfDate(),
     });
-    return { loan, balanceDue: Math.max(0, due.totalDue), installmentId: activeInstallment.id };
+    return { loan, balanceDue: Math.max(0, due.totalDue) };
   }
 
   const balanceDue = (loan.totalRepayableAmount ?? 0) - (loan.repaidAmount || 0);
@@ -50,7 +49,6 @@ function repayInfoFor(loan: LoanDetails, taxConfigs: Tax[]): RepayInfo {
 export function HistoryClient({ initialLoanHistory, providers, taxConfigs }: HistoryClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { toast } = useToast();
 
   // The loan detail page's Repay button opens this page with ?repay=<loanId>: start with
   // that loan's keypad open.
@@ -116,72 +114,6 @@ export function HistoryClient({ initialLoanHistory, providers, taxConfigs }: His
     setIsRepayDialogOpen(true);
   }
 
-  const handleConfirmRepayment = async (amount: number) => {
-    if (!repayingLoanInfo) return;
-    try {
-      const payload: any = { loanId: repayingLoanInfo.loan.id, amount };
-      if (repayingLoanInfo.installmentId) payload.installmentId = repayingLoanInfo.installmentId;
-      const response = await fetch('/api/payments', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to process payment.');
-      }
-
-      const updatedLoanData = await response.json();
-
-      const finalLoanObject: LoanDetails = {
-        ...updatedLoanData,
-        providerName: repayingLoanInfo.loan.providerName,
-        productName: repayingLoanInfo.loan.productName,
-        product: repayingLoanInfo.loan.product,
-        provider: repayingLoanInfo.loan.provider,
-        disbursedDate: new Date(updatedLoanData.disbursedDate),
-        dueDate: new Date(updatedLoanData.dueDate),
-        payments: updatedLoanData.payments,
-      };
-
-      setLoanHistory(prevHistory =>
-        prevHistory.map(l => l.id === updatedLoanData.id ? finalLoanObject : l)
-      );
-
-      toast({
-        title: 'Payment Successful',
-        description: `${formatETB(amount)} has been paid towards your loan.`,
-      });
-
-      try {
-        if (typeof window !== 'undefined') {
-          const event = new CustomEvent('payment:completed', { detail: { loanId: updatedLoanData.id } });
-          window.dispatchEvent(event);
-          try {
-            const bc = new BroadcastChannel('payments');
-            bc.postMessage({ loanId: updatedLoanData.id });
-            bc.close();
-          } catch (e) {
-            // ignore
-          }
-        }
-      } catch (e) {
-        // ignore
-      }
-
-    } catch (error: any) {
-       toast({
-        title: 'Payment Error',
-        description: error.message,
-        variant: 'destructive',
-      });
-    } finally {
-      setIsRepayDialogOpen(false);
-      setRepayingLoanInfo(null);
-    }
-  }
-
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onPayment = () => {
@@ -196,17 +128,9 @@ export function HistoryClient({ initialLoanHistory, providers, taxConfigs }: His
     };
 
     window.addEventListener('payment:completed', onPayment as EventListener);
-    let bc: BroadcastChannel | null = null;
-    try {
-      bc = new BroadcastChannel('payments');
-      bc.addEventListener('message', onPayment as EventListener);
-    } catch (e) {
-      // ignore
-    }
 
     return () => {
       window.removeEventListener('payment:completed', onPayment as EventListener);
-      try { bc?.close(); } catch (e) { }
     };
   }, []);
 
@@ -341,7 +265,6 @@ export function HistoryClient({ initialLoanHistory, providers, taxConfigs }: His
         <RepaymentDialog
           isOpen={isRepayDialogOpen}
           onClose={() => setIsRepayDialogOpen(false)}
-          onConfirm={handleConfirmRepayment}
           loan={repayingLoanInfo.loan}
           totalBalanceDue={repayingLoanInfo.balanceDue}
           providerColor={colorFor(repayingLoanInfo.loan)}

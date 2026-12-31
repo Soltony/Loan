@@ -342,8 +342,9 @@ type Handler = (req: any, ctx?: any) => Promise<Response>;
 let prisma: Prisma;
 let NextRequestCtor: typeof import('next/server').NextRequest;
 let checkLoanEligibility: typeof import('@/actions/eligibility').checkLoanEligibility;
+let checkMyLoanEligibility: typeof import('@/actions/my-loan-limit').checkMyLoanEligibility;
 const routes = {} as Record<
-  'connect' | 'phoneAccounts' | 'fetchCustomer' | 'loans' | 'disbursement' | 'initiatePayment' | 'paymentCallback' | 'payments',
+  'connect' | 'phoneAccounts' | 'fetchCustomer' | 'loans' | 'disbursement' | 'initiatePayment' | 'paymentCallback',
   Handler
 >;
 
@@ -705,6 +706,7 @@ beforeAll(async () => {
   prisma = (await import('@/lib/prisma')).default;
   NextRequestCtor = (await import('next/server')).NextRequest;
   ({ checkLoanEligibility } = await import('@/actions/eligibility'));
+  ({ checkMyLoanEligibility } = await import('@/actions/my-loan-limit'));
   routes.connect = (await import('@/app/api/auth/connect/route')).POST;
   routes.phoneAccounts = (await import('@/app/api/phone-accounts/route')).POST;
   routes.fetchCustomer = (await import('@/app/api/phone-accounts/fetch-customer/route')).POST;
@@ -712,7 +714,6 @@ beforeAll(async () => {
   routes.disbursement = (await import('@/app/api/external/disbursement/route')).POST;
   routes.initiatePayment = (await import('@/app/api/initiate-payment/route')).POST;
   routes.paymentCallback = (await import('@/app/api/payment-callback/route')).POST;
-  routes.payments = (await import('@/app/api/payments/route')).POST;
 
   await removeLeftoversOfEarlierRuns();
   PHONE = await unusedPhone();
@@ -1201,6 +1202,95 @@ describe('salary advance: two installments, repaid early', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Repayments are booked only by a channel that confirmed the money
+// ---------------------------------------------------------------------------
+
+describe('repayment channels', () => {
+  it('only the gateway callback, core banking and the two approval flows can record a repayment', async () => {
+    // POST /api/payments used to book a repayment on the borrower's word alone (removed 2026-12-31).
+    const { existsSync, readdirSync, readFileSync, statSync } = await import('node:fs');
+    const { join, relative } = await import('node:path');
+    const found: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const file = join(dir, name);
+        if (statSync(file).isDirectory()) walk(file);
+        else if (/(?<!\.test)\.tsx?$/.test(name) && /\.payment\.(create|createMany|upsert)\(/.test(readFileSync(file, 'utf8'))) {
+          found.push(relative(PROJECT_ROOT, file).replace(/\\/g, '/'));
+        }
+      }
+    };
+    walk(join(PROJECT_ROOT, 'src'));
+    expect(found.sort()).toEqual([
+      'src/actions/cbs-npl.ts',
+      'src/app/api/approvals/route.ts',
+      'src/app/api/payment-callback/route.ts',
+      'src/lib/manual-repayment-posting.ts',
+    ]);
+    expect(existsSync(join(PROJECT_ROOT, 'src/app/api/payments/route.ts'))).toBe(false);
+  });
+});
+
+/** Runs `fn` as someone with no borrower session: only a superAppToken cookie of their own making, which the proxy lets through. */
+async function asStranger<T>(fn: () => Promise<T>): Promise<T> {
+  const saved = new Map(H.cookies);
+  H.cookies.clear();
+  H.cookies.set('superAppToken', 'made-up-by-anyone');
+  try {
+    return await fn();
+  } finally {
+    H.cookies.clear();
+    for (const [name, value] of saved) H.cookies.set(name, value);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Functions a browser can call
+// ---------------------------------------------------------------------------
+
+describe('functions a browser can call', () => {
+  it('the login, account, user and audit helpers and the limit check for any phone are not among them', async () => {
+    // Every export of a 'use server' module that a page imports becomes a public address, and a
+    // function-level directive counts too. Until 2026-12-31 this let a browser create a login session
+    // for any borrower or staff user, sign its own tokens and read any customer's accounts and limit.
+    const { readdirSync, readFileSync, statSync } = await import('node:fs');
+    const { join, relative } = await import('node:path');
+    const directive = /^\s*['"]use server['"];?\s*$/m;
+    const offenders: string[] = [];
+    const check = (file: string) => {
+      if (/\.tsx?$/.test(file) && directive.test(readFileSync(file, 'utf8'))) {
+        offenders.push(relative(PROJECT_ROOT, file).replace(/\\/g, '/'));
+      }
+    };
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const file = join(dir, name);
+        if (statSync(file).isDirectory()) walk(file);
+        else check(file);
+      }
+    };
+    walk(join(PROJECT_ROOT, 'src', 'lib'));
+    check(join(PROJECT_ROOT, 'src', 'actions', 'eligibility.ts'));
+    expect(offenders).toEqual([]);
+  });
+
+  it('the limit check answers only for the signed-in borrower', async () => {
+    for (const productId of [fx.scoredId, fx.salaryId]) {
+      const { isEligible, reason, maxLoanAmount } = await checkLoanEligibility(PHONE, fx.providerId, productId);
+      expect(await checkMyLoanEligibility(fx.providerId, productId)).toEqual({ isEligible, reason, maxLoanAmount });
+    }
+
+    const refused = await asStranger(() => checkMyLoanEligibility(fx.providerId, fx.salaryId));
+    expect(refused).toMatchObject({ isEligible: false, maxLoanAmount: 0 });
+    expect(refused.reason).toMatch(/session has ended/);
+
+    // A browser can send anything, such as a database filter in place of an id.
+    const filter = { not: '' } as unknown as string;
+    expect(await checkMyLoanEligibility(filter, filter)).toMatchObject({ isEligible: false, maxLoanAmount: 0 });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 3. Known gaps. Each test states the safe behaviour and FAILS today (it.fails passes while the gap
 //    is open). When one is fixed, its test fails: remove `.fails` there.
 // ---------------------------------------------------------------------------
@@ -1321,75 +1411,6 @@ describe('known gaps (expected to fail until fixed)', () => {
       if (started.status !== 200) return; // refused before any debit: safe
       const pending = await prisma.pendingPayment.findUniqueOrThrow({ where: { transactionId: started.body.transactionId } });
       expect(pending.status).toBe('COMPLETED');
-    };
-  });
-
-  knownGap('a borrower cannot record a repayment on their own loan without paying through the gateway', async () => {
-    const loanId = await openLoan(1_000);
-    const res = await post(routes.payments, '/api/payments', { loanId, amount: 100 });
-    return async () => {
-      expect(res.status).toBeGreaterThanOrEqual(400);
-      expect((await prisma.loan.findUniqueOrThrow({ where: { id: loanId } })).repaidAmount).toBe(0);
-    };
-  });
-
-  /** Runs `fn` as someone with no borrower session: only a superAppToken cookie of their own making, which the proxy lets through. */
-  async function asStranger<T>(fn: () => Promise<T>): Promise<T> {
-    const saved = new Map(H.cookies);
-    H.cookies.clear();
-    H.cookies.set('superAppToken', 'made-up-by-anyone');
-    try {
-      return await fn();
-    } finally {
-      H.cookies.clear();
-      for (const [name, value] of saved) H.cookies.set(name, value);
-    }
-  }
-
-  knownGap('library modules are not browser-callable server actions', async () => {
-    // Every export of a 'use server' module that a page imports becomes a public HTTP endpoint.
-    // Checked 2026-11-06 on the dev server with only a made-up cookie: session.ts's
-    // createLegacySession minted a session for another borrower's phone (their 23 loans were then
-    // readable), encryptJwt signed an arbitrary payload, and account-utils' getActiveAccountNumber
-    // returned another borrower's account number. createSession(userId) logs in as any staff user.
-    // A function-level directive counts too (audit-log.ts's createAuditLog would let anyone write audit rows).
-    const { readdirSync, readFileSync, statSync } = await import('node:fs');
-    const { join, relative } = await import('node:path');
-    const directive = /^\s*['"]use server['"];?\s*$/m;
-    const offenders: string[] = [];
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        const file = join(dir, name);
-        if (statSync(file).isDirectory()) walk(file);
-        else if (/\.tsx?$/.test(name) && directive.test(readFileSync(file, 'utf8'))) {
-          offenders.push(relative(PROJECT_ROOT, file).replace(/\\/g, '/'));
-        }
-      }
-    };
-    walk(join(PROJECT_ROOT, 'src', 'lib'));
-    return async () => {
-      expect(offenders).toEqual([]);
-    };
-  });
-
-  knownGap('the eligibility server action answers only for the signed-in borrower', async () => {
-    // src/actions/eligibility.ts is 'use server' and imported by dashboard-client.tsx, so
-    // checkLoanEligibility(phone, provider, product) is a public endpoint. Checked on the dev server
-    // with only a made-up cookie: it returned another borrower's salary-advance limit (half their
-    // salary). It also reveals NPL and overdue status for any phone number.
-    let answer: unknown;
-    let refusal: unknown;
-    await asStranger(async () => {
-      try {
-        answer = await checkLoanEligibility(PHONE, fx.providerId, fx.scoredId);
-      } catch (e) {
-        refusal = e;
-      }
-    });
-    return async () => {
-      if (refusal) return; // refused: safe
-      expect(answer).toMatchObject({ isEligible: false, maxLoanAmount: 0, score: 0 });
-      expect(String((answer as any).reason)).not.toMatch(/loan|restricted|salary/i);
     };
   });
 

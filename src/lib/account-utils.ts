@@ -1,4 +1,4 @@
-'use server';
+// Server code only. Do not add 'use server' here: it would let any browser call these functions and read a customer's accounts.
 
 import prisma from '@/lib/prisma';
 

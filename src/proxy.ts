@@ -107,7 +107,6 @@ export const config = {
     '/api/phone-accounts',
     '/api/phone-accounts/:path*',
     '/api/borrowers/agreements',
-    '/api/payments',
     '/api/loans',
   ],
 };

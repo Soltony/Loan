@@ -15,7 +15,6 @@ import { formatETB, formatMoney } from '@/lib/miniapp/format';
 interface RepaymentDialogProps {
     isOpen: boolean;
     onClose: () => void;
-    onConfirm: (amount: number) => void;
     loan: LoanDetails;
     totalBalanceDue: number;
     providerColor?: string;

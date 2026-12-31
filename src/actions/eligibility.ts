@@ -1,7 +1,10 @@
 
-'use server';
 /**
  * @fileOverview Implements a loan eligibility check and credit scoring.
+ *
+ * Server code only. Do not add 'use server' here: checkLoanEligibility answers for any phone number
+ * it is given. Browsers use checkMyLoanEligibility (my-loan-limit.ts), which takes the customer from
+ * the login session.
  *
  * - checkLoanEligibility - First checks for basic eligibility, then calculates a credit score to determine the maximum loan amount.
  * - recalculateScoreAndLoanLimit - Calculates a credit score for a given provider and returns the max loan amount.
