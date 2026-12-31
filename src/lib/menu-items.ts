@@ -12,11 +12,9 @@ import {
   CheckSquare,
   Ban,
   MessageSquare,
-  Wheat,
   Send,
   Banknote,
   PiggyBank,
-  HeartHandshake,
   HandCoins,
   ClipboardCheck,
   type LucideIcon,
@@ -162,18 +160,6 @@ export const allMenuItems: MenuItem[] = [
     label: 'Audit Logs',
     icon: BookUser,
     roles: ['Super Admin', 'Auditor'],
-  },
-  {
-    path: '/admin/farmer-loans',
-    label: 'Farmer Loans',
-    icon: Wheat,
-    roles: ['Super Admin', 'Loan Manager'],
-  },
-  {
-    path: '/admin/insurance-payments',
-    label: 'Insurance Payments',
-    icon: HeartHandshake,
-    roles: ['Super Admin', 'Loan Manager'],
   },
 ];
 

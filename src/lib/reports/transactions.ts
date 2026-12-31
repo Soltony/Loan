@@ -19,12 +19,12 @@ import { asCalculatorLoan, asCalculatorProduct, PRODUCT_TERMS } from './product'
 import { pageWithinScope } from './scope';
 
 /**
- * Description prefixes of the journal posted when a loan is paid out
- * (api/loans, api/admin/applications, the Lersha farmer integration). Daily
- * accrual, reversal and correction journals carry no Payment either; without
- * this a loan would be listed as disbursed once per such journal.
+ * Description prefix of the journal posted when a loan is paid out (api/loans,
+ * api/admin/applications). Daily accrual, reversal and correction journals
+ * carry no Payment either; without this a loan would be listed as disbursed
+ * once per such journal.
  */
-export const DISBURSEMENT_JOURNAL_PREFIXES = ['Loan disbursement for', 'Farmer loan disbursement for'];
+export const DISBURSEMENT_JOURNAL_PREFIX = 'Loan disbursement for';
 
 /** How far apart a disbursement transaction and its journal may be to match by account and amount. */
 const DISBURSEMENT_MATCH_MS = 3 * 60 * 1000;
@@ -170,7 +170,7 @@ async function journalConditions(
     case 'disbursement':
       conditions.push(
         { payment: { is: null } },
-        { OR: DISBURSEMENT_JOURNAL_PREFIXES.map((prefix) => ({ description: { startsWith: prefix } })) },
+        { description: { startsWith: DISBURSEMENT_JOURNAL_PREFIX } },
       );
       break;
     case 'failed-disbursement-with-repayment':
