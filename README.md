@@ -121,10 +121,11 @@ The project includes a worker script for handling scheduled tasks like automated
 
 ### External Distribution API (optional)
 
-The provider distribution worker posts to the upstream endpoint using HTTP Basic Auth.
+The provider distribution worker posts to the upstream endpoint using HTTP Basic Auth. All three settings are
+required: if one is missing, the run stops with an error and nothing is sent.
 
 ```env
-EXTERNAL_DISTRIBUTION_URL="http://192.168.100.56:8280/nibtera-loan/distribution"
-EXTERNAL_API_USERNAME="nibLoan"
-EXTERNAL_API_PASSWORD="123456"
+EXTERNAL_DISTRIBUTION_URL="http://<middleware-host>:8280/<distribution-path>"
+EXTERNAL_API_USERNAME="change-me"
+EXTERNAL_API_PASSWORD="change-me"
 ```

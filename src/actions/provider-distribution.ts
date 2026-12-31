@@ -30,10 +30,15 @@ function isUpstreamSuccess(payload: any): payload is UpstreamDistributionSuccess
   return status === 'SUCCESS' || status === 'SUCCESSFUL' || status === 'OK';
 }
 
+// The bank address and login come only from the settings. Without them the run stops before anything is sent.
 function getUpstreamConfig() {
-  const url = process.env.EXTERNAL_DISTRIBUTION_URL ?? 'http://192.168.100.56:8280/nibtera-loan/distribution';
-  const user = process.env.EXTERNAL_API_USERNAME ?? 'nibLoan';
-  const pass = process.env.EXTERNAL_API_PASSWORD ?? '123456';
+  const names = ['EXTERNAL_DISTRIBUTION_URL', 'EXTERNAL_API_USERNAME', 'EXTERNAL_API_PASSWORD'];
+  const missing = names.filter((name) => !process.env[name]?.trim());
+  if (missing.length > 0) {
+    throw new Error(`Provider distribution stopped, nothing was sent. Missing settings: ${missing.join(', ')}`);
+  }
+
+  const [url, user, pass] = names.map((name) => process.env[name] ?? '');
   const auth = 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64');
 
   return { url, auth };

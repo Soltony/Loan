@@ -36,7 +36,7 @@ import { createHash, randomInt } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { differenceInCalendarDays, format, subDays } from 'date-fns';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 // A plain constant: safe to import before the env and mocks are in place.
 import { REPAYMENT_CONFIRMATION_WINDOW_MS } from '@/lib/repayment-window';
 
@@ -1352,6 +1352,50 @@ describe('approving and rejecting requests', () => {
         details: { changeId: change.id, decision: 'APPROVE', reason: 'OWN_REQUEST' },
       })
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The provider income job: its bank login comes only from the settings
+// ---------------------------------------------------------------------------
+
+describe('provider income job', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(['EXTERNAL_DISTRIBUTION_URL', 'EXTERNAL_API_USERNAME', 'EXTERNAL_API_PASSWORD'])(
+    'stops before sending anything when %s is missing or empty',
+    async (name) => {
+      const { runProviderDistributionOnce } = await import('@/actions/provider-distribution');
+      for (const value of [undefined, '', '  ']) {
+        vi.stubEnv('EXTERNAL_DISTRIBUTION_URL', `${STUB.bank}/distribution`);
+        vi.stubEnv(name, value);
+        const sentBefore = calls.length;
+        const auditedBefore = H.audit.length;
+
+        await expect(runProviderDistributionOnce()).rejects.toThrow(new RegExp(`Missing settings: ${name}$`));
+
+        expect(calls.length).toBe(sentBefore);
+        const audited = H.audit.slice(auditedBefore);
+        expect(audited.map((a) => a.action)).toEqual(['PROVIDER_DISTRIBUTION_RUN_STARTED', 'PROVIDER_DISTRIBUTION_RUN_FAILED']);
+        expect((audited[1].details as any).error).toContain(name);
+      }
+    }
+  );
+
+  it('no login, key or token in the code has a built-in value', async () => {
+    const { readdirSync, readFileSync, statSync } = await import('node:fs');
+    const { join, relative } = await import('node:path');
+    const builtIn = /process\.env\.\w*(USERNAME|PASSWORD|SECRET|TOKEN|KEY)\w*\s*(\?\?|\|\|)\s*['"`][^'"`]/;
+    const found: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const file = join(dir, name);
+        if (statSync(file).isDirectory()) walk(file);
+        else if (/(?<!\.test)\.tsx?$/.test(name) && builtIn.test(readFileSync(file, 'utf8'))) found.push(relative(PROJECT_ROOT, file));
+      }
+    };
+    walk(join(PROJECT_ROOT, 'src'));
+    expect(found).toEqual([]);
   });
 });
 
