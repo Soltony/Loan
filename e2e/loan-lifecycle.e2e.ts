@@ -344,7 +344,7 @@ let NextRequestCtor: typeof import('next/server').NextRequest;
 let checkLoanEligibility: typeof import('@/actions/eligibility').checkLoanEligibility;
 let checkMyLoanEligibility: typeof import('@/actions/my-loan-limit').checkMyLoanEligibility;
 const routes = {} as Record<
-  'connect' | 'phoneAccounts' | 'fetchCustomer' | 'loans' | 'disbursement' | 'initiatePayment' | 'paymentCallback',
+  'connect' | 'phoneAccounts' | 'fetchCustomer' | 'loans' | 'disbursement' | 'initiatePayment' | 'paymentCallback' | 'approvals',
   Handler
 >;
 
@@ -581,7 +581,17 @@ async function removeTestData(providerIds: string[], phones: string[]) {
   await prisma.loanProvider.deleteMany({ where: { id: { in: providerIds } } });
 }
 
+/** Staff made by this file, with their roles and requests (sessions go with the user). */
+async function removeTestStaff() {
+  const roles = (await prisma.role.findMany({ where: { name: { startsWith: MARKER } }, select: { id: true } })).map((r) => r.id);
+  const users = (await prisma.user.findMany({ where: { roleId: { in: roles } }, select: { id: true } })).map((u) => u.id);
+  await prisma.pendingChange.deleteMany({ where: { createdById: { in: users } } });
+  await prisma.user.deleteMany({ where: { id: { in: users } } });
+  await prisma.role.deleteMany({ where: { id: { in: roles } } });
+}
+
 async function removeLeftoversOfEarlierRuns() {
+  await removeTestStaff();
   const providers = await prisma.loanProvider.findMany({ where: { name: { startsWith: MARKER } }, select: { id: true } });
   const phones = await prisma.phoneAccount.findMany({ where: { customerName: MARKER }, select: { phoneNumber: true } });
   if (providers.length || phones.length) {
@@ -714,6 +724,7 @@ beforeAll(async () => {
   routes.disbursement = (await import('@/app/api/external/disbursement/route')).POST;
   routes.initiatePayment = (await import('@/app/api/initiate-payment/route')).POST;
   routes.paymentCallback = (await import('@/app/api/payment-callback/route')).POST;
+  routes.approvals = (await import('@/app/api/approvals/route')).POST;
 
   await removeLeftoversOfEarlierRuns();
   PHONE = await unusedPhone();
@@ -1251,6 +1262,98 @@ const asStranger = <T>(fn: () => Promise<T>) =>
 /** Another borrower, signed in the way /api/auth/connect does it. */
 const signedInAs = <T>(phone: string, fn: () => Promise<T>) =>
   withCookies(async () => (await import('@/lib/session')).createLegacySession(phone, `e2e-other-${RUN}`), fn);
+
+// ---------------------------------------------------------------------------
+// Approvals: each permission decides only its own kind of request
+// ---------------------------------------------------------------------------
+
+describe('approving and rejecting requests', () => {
+  const TYPES = ['LoanReversal', 'DisbursementCancel', 'PendingPaymentResolve', 'LoanProduct', 'Tax'];
+
+  async function staff(label: string, modules: string[]) {
+    const all = { create: true, read: true, update: true, delete: true };
+    const role = await prisma.role.create({
+      data: { name: `${MARKER} ${RUN} ${label}`, permissions: JSON.stringify(Object.fromEntries(modules.map((m) => [m, all]))) },
+    });
+    return prisma.user.create({
+      data: {
+        fullName: `${MARKER} ${label}`,
+        email: `e2e-${RUN}-${label}@example.invalid`.toLowerCase(),
+        phoneNumber: await unusedPhone(),
+        password: 'not-a-usable-password-hash',
+        passwordChangeRequired: false,
+        status: 'Active',
+        roleId: role.id,
+      },
+    });
+  }
+
+  const requestFrom = (createdById: string, entityType: string) =>
+    prisma.pendingChange.create({
+      data: { entityType, entityId: null, changeType: 'UPDATE', payload: '{}', status: 'PENDING', createdById },
+    });
+
+  /** Signs a staff member in and returns how they decide a request. */
+  async function signIn(userId: string) {
+    const { createSession } = await import('@/lib/session');
+    const cookies = await withCookies(() => createSession(userId), async () => new Map(H.cookies));
+    return (changeId: string, approved: boolean) =>
+      withCookies(
+        () => cookies.forEach((value, name) => H.cookies.set(name, value)),
+        () => post(routes.approvals, '/api/approvals', { changeId, approved, rejectionReason: 'end-to-end test' })
+      );
+  }
+
+  afterAll(removeTestStaff);
+
+  it.each([
+    ['approvals', TYPES],
+    ['reversal-approval', ['LoanReversal', 'DisbursementCancel']],
+    ['payment-approvals', ['PendingPaymentResolve']],
+    ['reports', []],
+  ])('%s decides only its own kind of request, and a refused try is audited', async (module, allowed) => {
+    const maker = await staff(`maker-${module}`, []);
+    const checker = await staff(`checker-${module}`, [module]);
+    const decide = await signIn(checker.id);
+
+    for (const entityType of TYPES) {
+      const change = await requestFrom(maker.id, entityType);
+      const mayDecide = (allowed as string[]).includes(entityType);
+      if (!mayDecide) {
+        expect(await decide(change.id, true), entityType).toMatchObject({ status: 403 });
+      }
+      // Rejecting a request without an entity changes only the request itself.
+      const rejected = await decide(change.id, false);
+      expect(rejected.status, `${entityType}: ${JSON.stringify(rejected.body)}`).toBe(mayDecide ? 200 : 403);
+
+      const after = await prisma.pendingChange.findUniqueOrThrow({ where: { id: change.id } });
+      expect(after).toMatchObject(
+        mayDecide ? { status: 'REJECTED', approvedById: checker.id } : { status: 'PENDING', approvedById: null }
+      );
+      const audited = H.audit.filter((a) => (a.details as any)?.changeId === change.id).map((a) => [a.action, (a.details as any).decision]);
+      expect(audited).toEqual(
+        mayDecide
+          ? [['CHANGE_REJECTED', undefined]]
+          : [['CHANGE_DECISION_BLOCKED', 'APPROVE'], ['CHANGE_DECISION_BLOCKED', 'REJECT']]
+      );
+    }
+  });
+
+  it('nobody decides their own request', async () => {
+    const approver = await staff('own-request', ['approvals']);
+    const change = await requestFrom(approver.id, 'LoanReversal');
+    const decide = await signIn(approver.id);
+    expect(await decide(change.id, true)).toMatchObject({ status: 403 });
+    expect((await prisma.pendingChange.findUniqueOrThrow({ where: { id: change.id } })).status).toBe('PENDING');
+    expect(H.audit).toContainEqual(
+      expect.objectContaining({
+        actorId: approver.id,
+        action: 'CHANGE_DECISION_BLOCKED',
+        details: { changeId: change.id, decision: 'APPROVE', reason: 'OWN_REQUEST' },
+      })
+    );
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Functions a browser can call

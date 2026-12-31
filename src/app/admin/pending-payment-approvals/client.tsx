@@ -50,8 +50,7 @@ export function PendingPaymentApprovalsClient({
   const { canModule } = usePermissions();
   const canProcessApprovals =
     canModule("payment-approvals", "update") ||
-    canModule("approvals", "update") ||
-    canModule("reversal-approval", "update");
+    canModule("approvals", "update");
 
   const handleProcessChange = async (
     changeId: string,

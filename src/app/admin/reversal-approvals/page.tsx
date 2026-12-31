@@ -2,6 +2,7 @@
 
 import { getUserFromSession } from "@/lib/user";
 import prisma from "@/lib/prisma";
+import { REVERSAL_REQUEST_TYPES } from "@/lib/approval-access";
 import type { PendingChange, User } from "@prisma/client";
 import { ReversalApprovalsClient } from "./client";
 
@@ -41,13 +42,13 @@ async function getPendingReversalApprovals(
     prisma.pendingChange.count({
       where: {
         status: "PENDING",
-        entityType: { in: ["DisbursementReversal", "DisbursementCancel", "LoanReversal", "LoanCancel"] },
+        entityType: { in: REVERSAL_REQUEST_TYPES },
       },
     }),
     prisma.pendingChange.findMany({
       where: {
         status: "PENDING",
-        entityType: { in: ["DisbursementReversal", "DisbursementCancel", "LoanReversal", "LoanCancel"] },
+        entityType: { in: REVERSAL_REQUEST_TYPES },
       },
       include: {
         createdBy: {

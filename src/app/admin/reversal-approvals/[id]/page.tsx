@@ -3,6 +3,7 @@
 import { getUserFromSession } from '@/lib/user';
 import ReversalApprovalDetailClient from './client';
 import prisma from '@/lib/prisma';
+import { REVERSAL_REQUEST_TYPES } from '@/lib/approval-access';
 import type { PendingChange } from '@prisma/client';
 
 const removeSensitiveFields = (obj: any): any => {
@@ -76,8 +77,7 @@ export default async function ReversalApprovalDetailPage({ params }: { params: a
   if (!change) return <div>Change not found</div>;
 
   // Verify this is a reversal-related entity type
-  const reversalEntityTypes = ['DisbursementReversal', 'DisbursementCancel', 'LoanReversal', 'LoanCancel'];
-  if (!reversalEntityTypes.includes(change.entityType)) {
+  if (!REVERSAL_REQUEST_TYPES.includes(change.entityType)) {
     return <div>This is not a reversal approval request</div>;
   }
 

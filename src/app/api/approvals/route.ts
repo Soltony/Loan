@@ -6,6 +6,7 @@ import { getUserFromSession } from "@/lib/user";
 import { z, ZodError } from "zod";
 import { validationErrorResponse, handleApiError } from "@/lib/error-utils";
 import { createAuditLog } from "@/lib/audit-log";
+import { canDecideRequest } from "@/lib/approval-access";
 import ExcelJS from "exceljs";
 import { toCamelCase } from "@/lib/utils";
 import { Prisma } from "@prisma/client";
@@ -1854,15 +1855,8 @@ async function applyChange(
 
 export async function POST(req: NextRequest) {
   const user = await getUserFromSession();
-  // General approvers can process any pending change. Roles that only hold the
-  // "Payment Approvals" module are limited to PendingPaymentResolve changes,
-  // which is enforced once the change has been loaded below.
-  const canApproveAnyChange =
-    !!user?.permissions?.["approvals"]?.update ||
-    !!user?.permissions?.["reversal-approval"]?.update;
-  const canApprovePaymentResolves =
-    !!user?.permissions?.["payment-approvals"]?.update;
-  if (!user || (!canApproveAnyChange && !canApprovePaymentResolves)) {
+  // What this person may decide depends on the kind of request, so it is checked once that is loaded.
+  if (!user) {
     return NextResponse.json({ error: "Not authorized" }, { status: 403 });
   }
 
@@ -1885,18 +1879,25 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!canApproveAnyChange && change.entityType !== "PendingPaymentResolve") {
-      return NextResponse.json(
-        { error: "Not authorized to process this type of change." },
-        { status: 403 }
-      );
+    const refuse = async (reason: string, error: string) => {
+      await createAuditLog({
+        actorId: user.id,
+        action: "CHANGE_DECISION_BLOCKED",
+        entity: change.entityType,
+        entityId: change.entityId ?? undefined,
+        ipAddress,
+        userAgent,
+        details: { changeId, decision: approved ? "APPROVE" : "REJECT", reason },
+      });
+      return NextResponse.json({ error }, { status: 403 });
+    };
+
+    if (!canDecideRequest(user, change.entityType)) {
+      return refuse("NO_PERMISSION_FOR_THIS_TYPE", "Not authorized to process this type of change.");
     }
 
     if (change.createdById === user.id) {
-      return NextResponse.json(
-        { error: "You cannot approve or reject your own changes." },
-        { status: 403 }
-      );
+      return refuse("OWN_REQUEST", "You cannot approve or reject your own changes.");
     }
 
     if (change.status !== "PENDING") {

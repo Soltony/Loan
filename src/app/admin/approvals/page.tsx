@@ -3,6 +3,7 @@
 import { getUserFromSession } from "@/lib/user";
 import { ApprovalsClient } from "./client";
 import prisma from "@/lib/prisma";
+import { PAYMENT_REQUEST_TYPE, REVERSAL_REQUEST_TYPES } from "@/lib/approval-access";
 import type { PendingChange, User } from "@prisma/client";
 
 const ITEMS_PER_PAGE = 10;
@@ -31,14 +32,14 @@ async function getPendingChanges(
       where: {
         status: "PENDING",
         // Exclude reversal-related and payment-resolve entity types - they have their own pages
-        entityType: { notIn: ["DisbursementReversal", "DisbursementCancel", "LoanReversal", "LoanCancel", "PendingPaymentResolve"] },
+        entityType: { notIn: [...REVERSAL_REQUEST_TYPES, PAYMENT_REQUEST_TYPE] },
       },
     }),
     prisma.pendingChange.findMany({
       where: {
         status: "PENDING",
         // Exclude reversal-related and payment-resolve entity types - they have their own pages
-        entityType: { notIn: ["DisbursementReversal", "DisbursementCancel", "LoanReversal", "LoanCancel", "PendingPaymentResolve"] },
+        entityType: { notIn: [...REVERSAL_REQUEST_TYPES, PAYMENT_REQUEST_TYPE] },
       },
       include: {
         // Only select non-sensitive fields for the creating user to avoid returning password hashes
