@@ -6,8 +6,7 @@ import prisma from '@/lib/prisma';
 import { calculateTotalRepayable } from '@/lib/loan-calculator';
 import { getAsOfDate } from '@/lib/date-utils';
 import { createAuditLog } from '@/lib/audit-log';
-import { getSession } from '@/lib/session';
-import { requireMiniAppAuthContext } from '@/lib/miniapp-auth';
+import { MiniAppAuthError, requireMiniAppAuthContext, SESSION_ENDED_MESSAGE } from '@/lib/miniapp-auth';
 import { getPhoneNumbersForAccount } from '@/lib/account-utils';
 import { REPAYMENT_CONFIRMATION_WINDOW_MS } from '@/lib/repayment-window';
 import { auditExternalApiRequest, auditExternalApiResponse, newAuditCorrelationId } from '@/lib/audit-log';
@@ -40,11 +39,20 @@ export async function POST(req: NextRequest) {
         const ipAddress = req.headers.get('x-forwarded-for') || 'N/A';
         const userAgent = req.headers.get('user-agent') || 'N/A';
 
-        // --- Step 2: Parse Request ---
+        // --- Step 2: Who is paying ---
+        // Checked before anything is read: the answers below tell the caller about the loan.
+        const borrower = await requireMiniAppAuthContext().catch((error) => {
+            if (error instanceof MiniAppAuthError) return null;
+            throw error;
+        });
+        if (!borrower) {
+            return NextResponse.json({ error: SESSION_ENDED_MESSAGE }, { status: 401 });
+        }
+
         const body = await req.json();
 
         const { amount, loanId } = body;
-        if (!amount || !loanId) {
+        if (!amount || !loanId || typeof loanId !== 'string') {
             console.error('❌ Missing amount or loanId in the request.');
             return NextResponse.json({ error: 'Missing required fields.' }, { status: 400 });
         }
@@ -74,7 +82,24 @@ export async function POST(req: NextRequest) {
             prisma.tax.findMany({ where: { status: 'ACTIVE' } }),
         ]);
 
-        if (!loan) {
+        // A loan can sit under an older phone of the same account (phone changes), and the
+        // dashboard shows those loans, so the borrower can repay them too. Anyone else's loan
+        // answers exactly like one that does not exist.
+        const ownsLoan = loan
+            ? (await getPhoneNumbersForAccount(borrower.borrowerId)).includes(loan.borrowerId)
+            : false;
+        if (loan && !ownsLoan) {
+            await createAuditLog({
+                actorId: borrower.borrowerId,
+                action: 'PAYMENT_GATEWAY_REQUEST_BLOCKED',
+                entity: 'LOAN',
+                entityId: loan.id,
+                ipAddress,
+                userAgent,
+                details: { reason: 'NOT_THE_BORROWERS_LOAN', amount },
+            });
+        }
+        if (!loan || !ownsLoan) {
             return NextResponse.json({ error: 'Loan not found.' }, { status: 404 });
         }
 
@@ -106,26 +131,9 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        // --- Step 4: Retrieve Session ---
-        const session = await getSession();
-
-        const superAppToken = session?.superAppToken;
-
-        if (!superAppToken) {
-            console.error('❌ Super App authorization token is missing or malformed.');
-            return NextResponse.json(
-                {
-                    error:
-                        'Your session has expired or is invalid. Please reconnect from the main app.',
-                    sessionData: session,
-                },
-                { status: 401 }
-            );
-        }
-
+        // --- Step 4: Generate Transaction Info ---
+        const { superAppToken } = borrower;
         const token = superAppToken;
-
-        // --- Step 5: Generate Transaction Info ---
         const transactionId = randomUUID();
         const transactionTime = format(new Date(), 'yyyyMMddHHmmss');
 
@@ -157,7 +165,7 @@ export async function POST(req: NextRequest) {
         };
         // final payload prepared for payment gateway (log removed to reduce console noise)
 
-        // --- Step 6: Save Pending Payment, unless one is already in flight for this loan ---
+        // --- Step 5: Save Pending Payment, unless one is already in flight for this loan ---
         // Both payments would pass the outstanding-balance check above, because the loan is
         // only credited when a callback lands. The second one is then refused by the callback
         // as an overpayment after the money has left the customer (FAILED). So a loan takes
@@ -200,14 +208,8 @@ export async function POST(req: NextRequest) {
             const retryAfterSeconds = Math.max(1, Math.ceil((REPAYMENT_CONFIRMATION_WINDOW_MS - elapsedMs) / 1000));
             const wait = retryAfterSeconds <= 60 ? 'a minute' : `${Math.ceil(retryAfterSeconds / 60)} minutes`;
 
-            // This route does not otherwise check that the loan is the caller's, so the
-            // in-flight payment's reference only goes back to its owner — whose screen uses
-            // it to rejoin that wait instead of showing an error.
-            const ctx = await requireMiniAppAuthContext().catch(() => null);
-            const ownsLoan = ctx ? (await getPhoneNumbersForAccount(ctx.borrowerId)).includes(loan.borrowerId) : false;
-
             await createAuditLog({
-                actorId: ctx?.borrowerId ?? loan.borrowerId,
+                actorId: borrower.borrowerId,
                 action: 'PAYMENT_GATEWAY_REQUEST_BLOCKED',
                 entity: 'LOAN',
                 entityId: loanId,
@@ -219,7 +221,8 @@ export async function POST(req: NextRequest) {
                     error: `A payment for this loan is already waiting for confirmation. Please wait about ${wait} before paying again.`,
                     code: 'PAYMENT_IN_PROGRESS',
                     retryAfterSeconds,
-                    ...(ownsLoan ? { inFlight: { transactionId: inFlight.transactionId, amount: inFlight.amount } } : {}),
+                    // The borrower's screen uses this to rejoin that wait instead of showing an error.
+                    inFlight: { transactionId: inFlight.transactionId, amount: inFlight.amount },
                 },
                 { status: 409, headers: { 'Retry-After': String(retryAfterSeconds) } },
             );
@@ -227,19 +230,19 @@ export async function POST(req: NextRequest) {
         startedTransactionId = transactionId;
 
         await createAuditLog({
-            actorId: loan.borrowerId,
+            actorId: borrower.borrowerId,
             action: 'PAYMENT_GATEWAY_REQUEST',
             entity: 'LOAN',
             entityId: loanId,
             details: { transactionId, amount },
         });
 
-        // --- Step 7: Send to Payment Gateway ---
+        // --- Step 6: Send to Payment Gateway ---
         const correlationId = newAuditCorrelationId();
         const startedAt = Date.now();
         await auditExternalApiRequest(
             {
-                actorId: loan.borrowerId,
+                actorId: borrower.borrowerId,
                 ipAddress,
                 userAgent,
                 integration: 'PAYMENT_GATEWAY',
@@ -292,7 +295,7 @@ export async function POST(req: NextRequest) {
 
         await auditExternalApiResponse(
             {
-                actorId: loan.borrowerId,
+                actorId: borrower.borrowerId,
                 ipAddress,
                 userAgent,
                 integration: 'PAYMENT_GATEWAY',

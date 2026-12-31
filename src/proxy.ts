@@ -112,10 +112,6 @@ export const config = {
 };
 
 async function hasSuperAppToken(req: NextRequest) {
-  // direct cookie set by /api/save-token
-  const direct = req.cookies.get('superAppToken')?.value;
-  if (direct && String(direct).trim()) return true;
-
   // legacy session cookie created by createLegacySession / createSession backwards-compat
   const legacy = req.cookies.get('session')?.value;
   if (legacy) {

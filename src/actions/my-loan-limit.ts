@@ -3,7 +3,7 @@
 // must never take the customer's phone number from the caller.
 
 import { checkLoanEligibility } from '@/actions/eligibility';
-import { MiniAppAuthError, requireMiniAppAuthContext } from '@/lib/miniapp-auth';
+import { MiniAppAuthError, requireMiniAppAuthContext, SESSION_ENDED_MESSAGE } from '@/lib/miniapp-auth';
 
 type MyLoanLimit = { isEligible: boolean; reason: string; maxLoanAmount: number };
 
@@ -16,7 +16,7 @@ export async function checkMyLoanEligibility(providerId: string, productId: stri
     ({ borrowerId } = await requireMiniAppAuthContext());
   } catch (error) {
     if (!(error instanceof MiniAppAuthError)) throw error;
-    return noLimit('Your session has ended. Please close Loans and open it again from the app.');
+    return noLimit(SESSION_ENDED_MESSAGE);
   }
 
   // The types above are not enforced on what a browser sends.

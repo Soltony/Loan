@@ -1,6 +1,9 @@
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 
+/** Shown to a borrower whose login is missing or over. */
+export const SESSION_ENDED_MESSAGE = 'Your session has ended. Please close Loans and open it again from the app.';
+
 export class MiniAppAuthError extends Error {
   status: number;
 

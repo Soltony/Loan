@@ -1231,18 +1231,26 @@ describe('repayment channels', () => {
   });
 });
 
-/** Runs `fn` as someone with no borrower session: only a superAppToken cookie of their own making, which the proxy lets through. */
-async function asStranger<T>(fn: () => Promise<T>): Promise<T> {
+/** Runs `fn` with only the cookies `signIn` sets, then puts the borrower's own back. */
+async function withCookies<T>(signIn: () => unknown, fn: () => Promise<T>): Promise<T> {
   const saved = new Map(H.cookies);
   H.cookies.clear();
-  H.cookies.set('superAppToken', 'made-up-by-anyone');
   try {
+    await signIn();
     return await fn();
   } finally {
     H.cookies.clear();
     for (const [name, value] of saved) H.cookies.set(name, value);
   }
 }
+
+/** Someone with no borrower session: only a superAppToken cookie of their own making. */
+const asStranger = <T>(fn: () => Promise<T>) =>
+  withCookies(() => H.cookies.set('superAppToken', 'made-up-by-anyone'), fn);
+
+/** Another borrower, signed in the way /api/auth/connect does it. */
+const signedInAs = <T>(phone: string, fn: () => Promise<T>) =>
+  withCookies(async () => (await import('@/lib/session')).createLegacySession(phone, `e2e-other-${RUN}`), fn);
 
 // ---------------------------------------------------------------------------
 // Functions a browser can call
@@ -1414,17 +1422,49 @@ describe('known gaps (expected to fail until fixed)', () => {
     };
   });
 
-  knownGap("starting a repayment needs the loan's borrower to be signed in", async () => {
-    // /api/initiate-payment only wants a superAppToken from getSession(), which accepts a plain,
-    // unsigned superAppToken cookie. It records a PENDING payment for any loan id and its error
-    // message tells the caller the loan's outstanding balance.
+  // Was a known gap until 2026-12-31: a made-up superAppToken cookie was enough to start a payment
+  // on any loan, and the error message gave away the loan's outstanding balance.
+  it("starts a repayment only for the loan's own signed-in borrower, and tells others nothing about the loan", async () => {
     const loanId = await openLoan(1_000);
-    const res = await asStranger(() => initiatePayment(loanId, 100));
-    const pendingRows = await prisma.pendingPayment.count({ where: { loanId } });
-    return async () => {
-      expect(res.status).toBeGreaterThanOrEqual(400);
-      expect(pendingRows).toBe(0);
-    };
+    const other = await unusedPhone();
+
+    for (const amount of [100, 1_000_000]) {
+      const stranger = await asStranger(() => initiatePayment(loanId, amount));
+      expect(stranger.status).toBe(401);
+      expect(Object.keys(stranger.body)).toEqual(['error']);
+      expect(stranger.body.error).toMatch(/session has ended/);
+
+      const otherBorrower = await signedInAs(other, () => initiatePayment(loanId, amount));
+      const noSuchLoan = await signedInAs(other, () => initiatePayment('no-such-loan', amount));
+      expect(otherBorrower).toEqual(noSuchLoan);
+      expect(otherBorrower).toMatchObject({ status: 404, body: { error: 'Loan not found.' } });
+    }
+    expect(await prisma.pendingPayment.count({ where: { loanId } })).toBe(0);
+    expect(H.audit).toContainEqual(
+      expect.objectContaining({
+        actorId: other,
+        action: 'PAYMENT_GATEWAY_REQUEST_BLOCKED',
+        entityId: loanId,
+        details: { reason: 'NOT_THE_BORROWERS_LOAN', amount: 100 },
+      }),
+    );
+  });
+
+  it('lets a borrower whose phone number changed repay the loan under the old number', async () => {
+    const loanId = await openLoan(1_000);
+    const newPhone = await unusedPhone();
+    expect((await signedInAs(newPhone, () => initiatePayment(loanId, 100))).status).toBe(404);
+    await prisma.phoneAccount.create({
+      data: { phoneNumber: newPhone, accountNumber: ACCOUNT, customerName: MARKER, isActive: true },
+    });
+    try {
+      const started = await signedInAs(newPhone, () => initiatePayment(loanId, 100));
+      expect(started.status, JSON.stringify(started.body)).toBe(200);
+      const pending = await prisma.pendingPayment.findUniqueOrThrow({ where: { transactionId: started.body.transactionId } });
+      expect(pending).toMatchObject({ loanId, borrowerId: PHONE, amount: 100, status: 'PENDING' });
+    } finally {
+      await prisma.phoneAccount.deleteMany({ where: { phoneNumber: newPhone } });
+    }
   });
 
   knownGap('two callbacks for different payments of one loan arriving together are both credited', async () => {

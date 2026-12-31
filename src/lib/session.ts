@@ -249,9 +249,8 @@ export async function getSession(options?: { allowRefresh?: boolean }) {
     }
   }
 
-  // 3) Legacy mini-app support: check for a legacy `session` cookie which
-  // may contain the `superAppToken` (created by `createLegacySession`) or a
-  // direct `superAppToken` cookie (created by `save-token` redirect flows).
+  // 3) Mini-app login: the signed `session` cookie that `createLegacySession` sets once the
+  // super app has confirmed the borrower. Never accept an unsigned cookie here: anyone can make one.
   try {
     const legacyJwt = cookiesStore.get('session')?.value;
     if (legacyJwt) {
@@ -260,13 +259,8 @@ export async function getSession(options?: { allowRefresh?: boolean }) {
         return legacyPayload;
       }
     }
-
-    const directToken = cookiesStore.get('superAppToken')?.value;
-    if (directToken) {
-      return { superAppToken: directToken };
-    }
   } catch (e) {
-    console.error('Error reading legacy session or superAppToken cookie in getSession:', e);
+    console.error('Error reading the mini-app session cookie in getSession:', e);
     return null;
   }
 
